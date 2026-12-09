@@ -5,7 +5,7 @@
   "scripts": {
     "test": "node -r ts-node/register --test tests/**/*.test.ts",
     "lint": "eslint .",
-    "start": "ts-node src/index.ts"
+    "start": "ALLOW_DEV_TOOLS=1 NODE_ENV=development ts-node src/index.ts"
   },
   "keywords": [],
   "author": "",

@@ -30,7 +30,7 @@ import {
   wagerForPoints,
 } from "./betting";
 import { claimRoomCodeNow, releaseRoomCode } from "./roomCodes";
-import { MAX_ROOM_PLAYERS, connectedPlayerIds, hasEnoughConnectedPlayers } from "./connectedPlayers";
+import { MAX_ROOM_PLAYERS, MIN_CONNECTED_PLAYERS, connectedPlayerIds, hasEnoughConnectedPlayers } from "./connectedPlayers";
 import { LOBBY_ERROR_EVENT, invalidRoundsError, notEnoughPlayersError, notHostError, roundsLockedError } from "./lobbyErrors";
 import {
   GAME_OVER_EVENT,
@@ -194,20 +194,32 @@ export class LobbyRoom extends Room {
     });
 
     this.onMessage("dev_start_wheel", (client, message) => {
-      if (!isDevToolsEnabled()) return;
+      if (!isDevToolsEnabled()) {
+        console.warn("[DevTools] dev_start_wheel rejected: dev tools disabled");
+        return;
+      }
       const player = this.state.players.get(client.sessionId);
       if (player && this.isCurrentHost(player) && this.state.phase === "chart" && !this.matchOver) {
-        const selectedPlayers = Array.isArray(message?.selectedPlayers) ? message.selectedPlayers : [];
+        let selectedPlayers = Array.isArray(message?.selectedPlayers) ? message.selectedPlayers : [];
+        if (selectedPlayers.length === 0) {
+          const type = message?.type || "1v1";
+          const needed = type === "1v1" ? 2 : type === "2v2" ? 4 : connectedPlayerIds(this.state.players).length;
+          selectedPlayers = connectedPlayerIds(this.state.players).slice(0, needed);
+        }
         // The dev menu is an override. The real wheel and a Wild Card still force
         // Battle Royale on a betting round; only this call passes the override flag.
         if (!this.forceWheelPhase(message?.type, message?.category, selectedPlayers, true)) {
+          console.warn("[DevTools] forceWheelPhase failed for dev_start_wheel");
           client.send(LOBBY_ERROR_EVENT, notEnoughPlayersError());
         }
       }
     });
 
     this.onMessage("dev_award_card", (client, message) => {
-      if (!isDevToolsEnabled()) return;
+      if (!isDevToolsEnabled()) {
+        console.warn("[DevTools] dev_award_card rejected: dev tools disabled");
+        return;
+      }
       const hostPlayer = this.state.players.get(client.sessionId);
       if (!this.isCurrentHost(hostPlayer)) return;
 
@@ -219,8 +231,12 @@ export class LobbyRoom extends Room {
       // Playable on this chart. A normal drop still stamps the round in progress
       // and stays locked until the next round. 0 is before round 1, so the lock
       // (`earnedRound >= currentRound`) does not apply. The hand cap still applies.
-      if (!this.awardCard(targetPlayer, cardId, 0)) return;
+      if (!this.awardCard(targetPlayer, cardId, 0)) {
+        console.warn(`[DevTools] awardCard failed for player ${targetPlayer.name} (hand may be full)`);
+        return;
+      }
 
+      console.log(`[DevTools] Awarded ${cardId} to ${targetPlayer.name}`);
       const targetClient = this.clients.find(c => c.sessionId === targetPlayerId);
       if (targetClient) {
         targetClient.send("CardAwardedEvent", {
@@ -1425,11 +1441,15 @@ export class LobbyRoom extends Room {
     // A betting round's wheel and Wild Card ignore a requested 1v1 or 2v2 and play everyone.
     // The host dev menu passes devOverride so the requested type and roster are kept.
     const betting = this.roundWillBeBetting() && !devOverride;
-    const contestantIds = connectedPlayerIds(
+    let contestantIds = connectedPlayerIds(
       this.state.players,
       betting ? undefined : selectedPlayerIds,
     );
-    if (!hasEnoughConnectedPlayers(this.state.players, contestantIds)) {
+    if (devOverride && contestantIds.length === 0) {
+      contestantIds = connectedPlayerIds(this.state.players);
+    }
+    const minPlayers = devOverride ? 1 : MIN_CONNECTED_PLAYERS;
+    if (contestantIds.length < minPlayers) {
       return false;
     }
 
