@@ -8,9 +8,10 @@ import { LobbyRoom } from "../src/rooms/LobbyRoom";
 import { client, makeState, player } from "./helpers";
 
 /**
- * Option C: watch ends when playback ends, then a fixed GO beat, then the
- * same input window as before. The room clock still ticks once a second;
- * these tests advance the millisecond timers on their own.
+ * Watch ends when playback ends, then a fixed GO beat, then the same input
+ * window as before. Taps count during GO and input, so the GO beat adds to
+ * the answer window. The room clock still ticks once a second; these tests
+ * advance the millisecond timers on their own.
  */
 
 function roundState(ids: Array<{ id: string; name: string }>): LobbyState {
@@ -40,6 +41,11 @@ function phase(state: LobbyState): string {
 function lobbySecond(game: { onTick(state: LobbyState): void }, state: LobbyState): void {
   state.timer -= 1;
   game.onTick(state);
+}
+
+function openGo(game: SimonSays, state: LobbyState, length: number, round: number): void {
+  mock.timers.tick(simonSaysPlaybackMs(length, round));
+  assert.equal(phase(state), "go");
 }
 
 describe("Simon Says phase timing", () => {
@@ -127,48 +133,265 @@ describe("Simon Says phase timing", () => {
     assert.equal(phase(state), "go");
   });
 
-  it("ignores taps during watch and go, and counts them only during input", () => {
+  it("rejects taps during watch", () => {
     const state = pair();
     game.onInit(state);
     const color = data(state).sequence[0];
+    assert.equal(phase(state), "watch");
 
     game.onMessage(client("a"), { action: "tap", color }, state);
     game.onMessage(client("b"), { action: "tap", color: 99 }, state);
+    assert.equal(phase(state), "watch");
     assert.deepEqual(data(state).progress, {});
     assert.deepEqual(data(state).failedPlayers, []);
     assert.deepEqual(data(state).activePlayers, ["a", "b"]);
     assert.equal(player(state, "a").gameScore, 0);
     assert.equal(player(state, "b").gameScore, 0);
 
-    mock.timers.tick(simonSaysPlaybackMs(1, 1));
-    assert.equal(phase(state), "go");
+    mock.timers.tick(simonSaysPlaybackMs(1, 1) - 1);
     game.onMessage(client("a"), { action: "tap", color }, state);
-    game.onMessage(client("b"), { action: "tap", color: 99 }, state);
-    assert.equal(phase(state), "go");
+    assert.equal(phase(state), "watch");
     assert.deepEqual(data(state).progress, {});
     assert.deepEqual(data(state).failedPlayers, []);
+  });
+
+  it("counts a tap during go and keeps that progress for the full input window", () => {
+    const state = pair();
+    game.onInit(state);
+    openGo(game, state, 1, 1);
+    mock.timers.tick(GO_PHASE_MS);
+    const first = data(state).sequence[0];
+    game.onMessage(client("a"), { action: "tap", color: first }, state);
+    game.onMessage(client("b"), { action: "tap", color: first }, state);
+    assert.equal(phase(state), "watch");
+    assert.equal(data(state).currentRound, 2);
+
+    openGo(game, state, 2, 2);
+    const sequence = data(state).sequence as number[];
+    assert.equal(sequence.length, 2);
+    game.onMessage(client("a"), { action: "tap", color: sequence[0] }, state);
+
+    const duringGo = data(state);
+    assert.equal(duringGo.phase, "go");
+    assert.equal(duringGo.progress.a, 1);
+    assert.equal(duringGo.progress.b, 0);
+    assert.equal(player(state, "a").gameScore, 1);
+    assert.equal(duringGo.isGameOver, false);
+    assert.equal(duringGo.currentRound, 2);
+    assert.equal(state.timer, 1);
+    lobbySecond(game, state);
+    assert.equal(phase(state), "go");
+    assert.equal(state.timer, 1);
+    assert.equal(data(state).progress.a, 1);
+
+    mock.timers.tick(GO_PHASE_MS - 1);
+    assert.equal(phase(state), "go");
+    assert.equal(data(state).progress.a, 1);
+    mock.timers.tick(1);
+
+    const duringInput = data(state);
+    assert.equal(duringInput.phase, "input");
+    assert.equal(duringInput.progress.a, 1);
+    assert.equal(duringInput.progress.b, 0);
+    assert.equal(state.timer, simonSaysInputSeconds(2));
+    assert.equal(duringInput.isGameOver, false);
+    assert.equal(duringInput.currentRound, 2);
+
+    game.onMessage(client("a"), { action: "tap", color: sequence[1] }, state);
+    assert.equal(data(state).progress.a, 2);
+    assert.equal(player(state, "a").gameScore, 2);
+    assert.equal(phase(state), "input");
+    assert.equal(data(state).isGameOver, false);
+  });
+
+  it("counts a go tap in 1v1, 2v2, and battle royale", () => {
+    const names: Record<string, string> = { a: "Ada", b: "Bea", c: "Cal", d: "Dee" };
+    const modes: Array<{ type: string; ids: string[] }> = [
+      { type: "1v1", ids: ["a", "b"] },
+      { type: "2v2", ids: ["a", "b", "c", "d"] },
+      { type: "BR", ids: ["a", "b", "c"] },
+    ];
+
+    for (const mode of modes) {
+      const state = makeState({
+        type: mode.type,
+        category: "Simon Says",
+        players: mode.ids.map((id) => ({ id, name: names[id] })),
+      });
+      game.onInit(state);
+      assert.equal(state.currentGameType, mode.type);
+      openGo(game, state, 1, 1);
+      const color = data(state).sequence[0];
+      game.onMessage(client("a"), { action: "tap", color }, state);
+
+      const duringGo = data(state);
+      assert.equal(duringGo.phase, "go", mode.type);
+      assert.equal(duringGo.progress.a, 1, mode.type);
+      assert.equal(player(state, "a").gameScore, 1, mode.type);
+      for (const id of mode.ids) {
+        if (id !== "a") assert.equal(duringGo.progress[id], 0, `${mode.type} ${id}`);
+      }
+      assert.equal(duringGo.isGameOver, false, mode.type);
+      assert.deepEqual(duringGo.activePlayers, mode.ids, mode.type);
+
+      mock.timers.tick(GO_PHASE_MS);
+      const duringInput = data(state);
+      assert.equal(duringInput.phase, "input", mode.type);
+      assert.equal(duringInput.progress.a, 1, mode.type);
+      assert.equal(state.timer, simonSaysInputSeconds(1), mode.type);
+      assert.equal(duringInput.isGameOver, false, mode.type);
+      assert.deepEqual(duringInput.activePlayers, mode.ids, mode.type);
+    }
+  });
+
+  it("a completion during go waits out GO, then advances the round", () => {
+    const solo = roundState([{ id: "a", name: "Ada" }]);
+    game.onInit(solo);
+    openGo(game, solo, 1, 1);
+    const soloColor = data(solo).sequence[0];
+    game.onMessage(client("a"), { action: "tap", color: soloColor }, solo);
+
+    assert.equal(phase(solo), "go");
+    assert.equal(data(solo).progress.a, 1);
+    assert.equal(player(solo, "a").gameScore, 1);
+    assert.equal(data(solo).isGameOver, false);
+    assert.equal(data(solo).currentRound, 1);
+    assert.equal(solo.timer, 1);
+
+    mock.timers.tick(GO_PHASE_MS - 1);
+    assert.equal(phase(solo), "go");
+    assert.equal(data(solo).currentRound, 1);
+    assert.equal(data(solo).isGameOver, false);
+
+    mock.timers.tick(1);
+    assert.equal(phase(solo), "watch");
+    assert.equal(data(solo).currentRound, 2);
+    assert.equal(data(solo).sequence.length, 2);
+    assert.equal(player(solo, "a").gameScore, 1);
+    assert.equal(data(solo).isGameOver, false);
+    assert.deepEqual(data(solo).activePlayers, ["a"]);
+    mock.timers.tick(1000);
+    assert.equal(phase(solo), "watch");
+    assert.equal(data(solo).currentRound, 2);
+
+    const state = pair();
+    game.onInit(state);
+    openGo(game, state, 1, 1);
+    const color = data(state).sequence[0];
+    game.onMessage(client("a"), { action: "tap", color }, state);
+    assert.equal(phase(state), "go");
+    assert.equal(data(state).currentRound, 1);
+    game.onMessage(client("b"), { action: "tap", color }, state);
+
+    assert.equal(phase(state), "go");
+    assert.equal(data(state).progress.a, 1);
+    assert.equal(data(state).progress.b, 1);
+    assert.equal(player(state, "a").gameScore, 1);
+    assert.equal(player(state, "b").gameScore, 1);
+    assert.equal(data(state).isGameOver, false);
+    assert.equal(data(state).currentRound, 1);
+
+    mock.timers.tick(GO_PHASE_MS - 1);
+    assert.equal(phase(state), "go");
+    assert.equal(data(state).currentRound, 1);
+    mock.timers.tick(1);
+    assert.equal(phase(state), "watch");
+    assert.equal(data(state).currentRound, 2);
+    assert.equal(data(state).sequence.length, 2);
     assert.deepEqual(data(state).activePlayers, ["a", "b"]);
-    assert.equal(player(state, "a").gameScore, 0);
+    assert.equal(data(state).isGameOver, false);
+  });
+
+  it("the last player completing during go wins when GO ends, not before", () => {
+    const state = pair();
+    game.onInit(state);
+    openGo(game, state, 1, 1);
+    const color = data(state).sequence[0];
+
+    game.onMessage(client("b"), { action: "tap", color: 99 }, state);
+    assert.equal(phase(state), "go");
+    assert.deepEqual(data(state).failedPlayers, ["b"]);
+    assert.deepEqual(data(state).activePlayers, ["a"]);
+    assert.equal(data(state).isGameOver, false);
+
+    game.onMessage(client("a"), { action: "tap", color }, state);
+    assert.equal(phase(state), "go");
+    assert.equal(data(state).progress.a, 1);
+    assert.equal(player(state, "a").gameScore, 1);
+    assert.equal(data(state).isGameOver, false);
+    assert.equal(state.timer, 1);
+
+    mock.timers.tick(GO_PHASE_MS - 1);
+    assert.equal(phase(state), "go");
+    assert.equal(data(state).isGameOver, false);
+    mock.timers.tick(1);
+
+    const done = data(state);
+    assert.equal(done.phase, "input");
+    assert.equal(done.isGameOver, true);
+    assert.deepEqual(done.winners, ["a"]);
+    assert.equal(state.timer, 0);
+    assert.equal(player(state, "a").gameScore, 1);
+    assert.equal(player(state, "b").gameScore, 0);
+  });
+
+  it("a wrong tap during go eliminates that player and still opens a full input window", () => {
+    const state = pair();
+    game.onInit(state);
+    openGo(game, state, 1, 1);
+    const color = data(state).sequence[0];
+    game.onMessage(client("b"), { action: "tap", color: 99 }, state);
+
+    assert.equal(phase(state), "go");
+    assert.deepEqual(data(state).failedPlayers, ["b"]);
+    assert.deepEqual(data(state).activePlayers, ["a"]);
+    assert.equal(data(state).isGameOver, false);
+    assert.equal(player(state, "b").gameScore, 0);
+    assert.equal(state.timer, 1);
 
     mock.timers.tick(GO_PHASE_MS);
-    assert.equal(phase(state), "input");
+    const duringInput = data(state);
+    assert.equal(duringInput.phase, "input");
+    assert.equal(duringInput.isGameOver, false);
+    assert.deepEqual(duringInput.activePlayers, ["a"]);
+    assert.deepEqual(duringInput.failedPlayers, ["b"]);
+    assert.equal(duringInput.progress.a, 0);
     assert.equal(state.timer, simonSaysInputSeconds(1));
 
     game.onMessage(client("a"), { action: "tap", color }, state);
-    const after = data(state);
-    assert.equal(after.phase, "input");
-    assert.equal(after.progress.a, 1);
-    assert.equal(player(state, "a").gameScore, 1);
-    assert.deepEqual(after.failedPlayers, []);
-    assert.equal(state.timer, simonSaysInputSeconds(1));
+    const won = data(state);
+    assert.equal(won.phase, "input");
+    assert.equal(won.isGameOver, true);
+    assert.deepEqual(won.winners, ["a"]);
+    assert.equal(state.timer, 0);
+  });
+
+  it("when every player misses during go, the round ends after GO instead of during it", () => {
+    const state = pair();
+    game.onInit(state);
+    openGo(game, state, 1, 1);
+    game.onMessage(client("a"), { action: "tap", color: 99 }, state);
+    assert.equal(phase(state), "go");
+    assert.equal(data(state).isGameOver, false);
+    assert.deepEqual(data(state).activePlayers, ["b"]);
 
     game.onMessage(client("b"), { action: "tap", color: 99 }, state);
-    const failed = data(state);
-    assert.equal(failed.phase, "input");
-    assert.deepEqual(failed.failedPlayers, ["b"]);
-    assert.deepEqual(failed.activePlayers, ["a"]);
-    assert.equal(failed.isGameOver, false);
-    assert.equal(player(state, "b").gameScore, 0);
+    assert.equal(phase(state), "go");
+    assert.equal(data(state).isGameOver, false);
+    assert.deepEqual(data(state).failedPlayers, ["a", "b"]);
+    assert.deepEqual(data(state).activePlayers, []);
+    assert.equal(state.timer, 1);
+
+    mock.timers.tick(GO_PHASE_MS - 1);
+    assert.equal(phase(state), "go");
+    assert.equal(data(state).isGameOver, false);
+    mock.timers.tick(1);
+
+    const done = data(state);
+    assert.equal(done.phase, "input");
+    assert.equal(done.isGameOver, true);
+    assert.deepEqual(done.winners, []);
+    assert.equal(state.timer, 0);
   });
 
   it("starts the next watch from the sped-up playback length and a fresh input window", () => {
@@ -305,6 +528,55 @@ describe("Simon Says rejoin through the room", () => {
 
     room.onDispose();
   });
+
+  it("accepts a game_action tap during go and drops one during watch", () => {
+    const modes: Array<{ type: string; names: string[] }> = [
+      { type: "1v1", names: ["ada", "bea"] },
+      { type: "2v2", names: ["ada", "bea", "cal", "dee"] },
+      { type: "BR", names: ["ada", "bea", "cal"] },
+    ];
+
+    for (const mode of modes) {
+      const room = new LobbyRoom();
+      room.onCreate({});
+      room.broadcast = (() => undefined) as LobbyRoom["broadcast"];
+      room.disconnect = (() => Promise.resolve()) as LobbyRoom["disconnect"];
+      const seats = mode.names.map((id, index) => join(room, id, `Player ${index + 1}`));
+      assert.equal(room.forceWheelPhase(mode.type, "Simon Says", mode.names), true, mode.type);
+      assert.equal(room.state.currentGameType, mode.type);
+      room.startPlayingPhase();
+
+      assert.equal(seatPhase(room, mode.names[0]), "watch");
+      const watching = JSON.parse(room.state.players.get(mode.names[0])!.gameData);
+      emit(room, "game_action", seats[0], { action: "tap", color: watching.sequence[0] });
+      emit(room, "game_action", seats[1], { action: "tap", color: 99 });
+      const ignored = JSON.parse(room.state.players.get(mode.names[0])!.gameData);
+      assert.equal(ignored.phase, "watch", mode.type);
+      assert.deepEqual(ignored.progress, {}, mode.type);
+      assert.deepEqual(ignored.failedPlayers, [], mode.type);
+
+      mock.timers.tick(simonSaysPlaybackMs(1, 1));
+      assert.equal(seatPhase(room, mode.names[0]), "go", mode.type);
+      const color = JSON.parse(room.state.players.get(mode.names[0])!.gameData).sequence[0];
+      emit(room, "game_action", seats[0], { action: "tap", color });
+
+      const duringGo = JSON.parse(room.state.players.get(mode.names[0])!.gameData);
+      assert.equal(duringGo.phase, "go", mode.type);
+      assert.equal(duringGo.progress[mode.names[0]], 1, mode.type);
+      assert.equal(room.state.players.get(mode.names[0])!.gameScore, 1, mode.type);
+      assert.equal(duringGo.isGameOver, false, mode.type);
+
+      mock.timers.tick(GO_PHASE_MS);
+      const duringInput = JSON.parse(room.state.players.get(mode.names[0])!.gameData);
+      assert.equal(duringInput.phase, "input", mode.type);
+      assert.equal(duringInput.progress[mode.names[0]], 1, mode.type);
+      assert.equal(room.state.timer, simonSaysInputSeconds(1), mode.type);
+      assert.equal(duringInput.isGameOver, false, mode.type);
+
+      room.activeGame?.onEnd(room.state);
+      room.onDispose();
+    }
+  });
 });
 
 interface FakeClient {
@@ -331,6 +603,12 @@ function join(room: LobbyRoom, id: string, name: string): FakeClient {
 
 function seatPhase(room: LobbyRoom, id: string): string {
   return JSON.parse(room.state.players.get(id)!.gameData || "{}").phase;
+}
+
+function emit(room: LobbyRoom, type: string, sender: FakeClient, message?: unknown): void {
+  (room as unknown as {
+    onMessageEvents: { emit: (event: string, ...args: unknown[]) => void };
+  }).onMessageEvents.emit(type, sender, message);
 }
 
 function beginGrace(room: LobbyRoom, client: FakeClient): Promise<unknown> {
