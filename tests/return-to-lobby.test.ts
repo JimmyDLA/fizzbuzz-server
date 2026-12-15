@@ -4,7 +4,7 @@ import { ClientState, type Client } from "@colyseus/core";
 import { Decoder, type DataChange } from "@colyseus/schema";
 import { SimonSays } from "../src/games/SimonSays";
 import { LobbyRoom } from "../src/rooms/LobbyRoom";
-import { RETURN_TO_LOBBY_MESSAGE, SET_ROUNDS_MESSAGE } from "../src/rooms/matchLength";
+import { GAME_OVER_EVENT, RETURN_TO_LOBBY_MESSAGE, SET_ROUNDS_MESSAGE } from "../src/rooms/matchLength";
 import { DrinkChain, LobbyState, Player } from "../src/rooms/schema/LobbyState";
 import { enableDevTools, leaveConsented } from "./helpers";
 
@@ -516,6 +516,7 @@ describe("return to lobby", { concurrency: 1 }, () => {
     try {
       reachGameOver(room, clients);
       assert.equal(room.state.players.get("ada")?.isHost, true);
+      assert.equal(room.state.hostPlayerId, "ada");
       detach(room, "ada");
       await room.onLeave(clients[0] as unknown as Client, 1006);
       assert.equal(room.state.phase, "gameover");
@@ -524,6 +525,8 @@ describe("return to lobby", { concurrency: 1 }, () => {
       assert.equal(room.state.players.get("ada")?.isHost, false);
       assert.equal(room.state.players.get("bea")?.isHost, true);
       assert.equal(room.state.players.get("cal")?.isHost, false);
+      assert.equal(room.state.hostPlayerId, "bea");
+      assert.ok(room.state.standings.some((row) => row.sessionId === "ada"));
 
       returnToLobby(room, clients[2]);
       assert.equal(room.state.phase, "gameover");
@@ -625,6 +628,108 @@ describe("return to lobby", { concurrency: 1 }, () => {
       assert.equal(bea.betWager, 1);
       assert.equal(bea.betNet, -1);
       assert.notEqual(room.state.phase, "gameover");
+    } finally {
+      shutdown(room);
+    }
+  });
+
+  it("keeps both clients through game over, then a second game has fresh standings", async () => {
+    const { room, clients } = seat(["ada", "bea"]);
+    const events: Array<{ type: string; payload: unknown }> = [];
+    const broadcast = room.broadcast.bind(room);
+    room.broadcast = ((type: string, payload?: unknown) => {
+      events.push({ type, payload });
+      return broadcast(type, payload);
+    }) as LobbyRoom["broadcast"];
+    let disconnects = 0;
+    room.disconnect = (() => {
+      disconnects += 1;
+      return Promise.resolve();
+    }) as LobbyRoom["disconnect"];
+    try {
+      const ada = room.state.players.get("ada");
+      const bea = room.state.players.get("bea");
+      assert.ok(ada && bea);
+      ada.score = 9;
+      bea.score = 4;
+      reachGameOver(room, clients);
+
+      assert.equal(room.state.phase, "gameover");
+      assert.equal(disconnects, 0);
+      assert.equal(room.clients.length, 2);
+      assert.equal(ada.isConnected, true);
+      assert.equal(bea.isConnected, true);
+      assert.equal(internals(room)._autoDisposeTimeout, undefined);
+      assert.equal(room.state.hostPlayerId, "ada");
+      assert.deepEqual(room.state.standings.toArray().map((row) => ({
+        sessionId: row.sessionId,
+        points: row.points,
+        place: row.place,
+        tied: row.tied,
+      })), [
+        { sessionId: "ada", points: 9, place: 1, tied: false },
+        { sessionId: "bea", points: 4, place: 2, tied: false },
+      ]);
+      assert.deepEqual(room.state.podium.toArray().map((seat) => ({
+        playerId: seat.playerId,
+        score: seat.score,
+        place: seat.place,
+      })), [
+        { playerId: "ada", score: 9, place: 1 },
+        { playerId: "bea", score: 4, place: 2 },
+      ]);
+      const firstOver = events.filter((entry) => entry.type === GAME_OVER_EVENT);
+      assert.equal(firstOver.length, 1);
+      const firstPayload = firstOver[0].payload as {
+        standings: Array<{ sessionId: string; points: number; place: number }>;
+        podium: Array<{ playerId: string; score: number; place: number }>;
+        hostPlayerId: string;
+      };
+      assert.equal(firstPayload.hostPlayerId, "ada");
+      assert.deepEqual(firstPayload.standings.map((row) => row.sessionId), ["ada", "bea"]);
+      assert.deepEqual(firstPayload.podium.map((seat) => seat.playerId), ["ada", "bea"]);
+
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      assert.equal(room.state.phase, "gameover");
+      assert.equal(disconnects, 0);
+      assert.equal(room.clients.length, 2);
+      assert.equal(internals(room)._autoDisposeTimeout, undefined);
+
+      returnToLobby(room, clients[0]);
+      assert.equal(room.state.phase, "lobby");
+      assert.equal(room.state.standings.length, 0);
+      assert.equal(room.state.podium.length, 0);
+      assert.equal(room.state.hostPlayerId, "");
+      assert.equal(room.clients.length, 2);
+
+      ada.score = 1;
+      bea.score = 7;
+      reachGameOver(room, clients);
+      assert.equal(room.state.phase, "gameover");
+      assert.equal(disconnects, 0);
+      assert.equal(room.clients.length, 2);
+      assert.deepEqual(room.state.standings.toArray().map((row) => ({
+        sessionId: row.sessionId,
+        points: row.points,
+        place: row.place,
+        tied: row.tied,
+      })), [
+        { sessionId: "bea", points: 7, place: 1, tied: false },
+        { sessionId: "ada", points: 1, place: 2, tied: false },
+      ]);
+      assert.deepEqual(room.state.podium.toArray().map((seat) => seat.playerId), ["bea", "ada"]);
+      assert.equal(room.state.hostPlayerId, "ada");
+      const secondOver = events.filter((entry) => entry.type === GAME_OVER_EVENT);
+      assert.equal(secondOver.length, 2);
+      const secondPayload = secondOver[1].payload as {
+        standings: Array<{ sessionId: string; points: number }>;
+        podium: Array<{ playerId: string }>;
+        hostPlayerId: string;
+      };
+      assert.deepEqual(secondPayload.standings.map((row) => row.sessionId), ["bea", "ada"]);
+      assert.deepEqual(secondPayload.standings.map((row) => row.points), [7, 1]);
+      assert.deepEqual(secondPayload.podium.map((seat) => seat.playerId), ["bea", "ada"]);
+      assert.equal(secondPayload.hostPlayerId, room.state.hostPlayerId);
     } finally {
       shutdown(room);
     }

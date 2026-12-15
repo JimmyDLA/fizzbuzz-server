@@ -848,9 +848,11 @@ export class LobbyRoom extends Room {
       // A grace window is not started. The transition drops the seat.
       // Promote a connected host now, while phase is still gameover, so someone
       // can send return_to_lobby. The earliest remaining connected player gets it.
+      // hostPlayerId follows that handoff. Reaching gameover does not close anyone.
       const gone = this.state.players.get(client.sessionId);
       if (gone) gone.isConnected = false;
       this.ensureConnectedHost();
+      this.state.hostPlayerId = this.connectedHostSessionId();
       this.syncReadyCounts();
       return;
     }
@@ -1387,10 +1389,7 @@ export class LobbyRoom extends Room {
     });
     const standings = buildStandings(ranked);
     const seats = buildPodium(ranked);
-    let hostPlayerId = "";
-    this.state.players.forEach((player, sessionId) => {
-      if (player.isConnected && player.isHost) hostPlayerId = sessionId;
-    });
+    const hostPlayerId = this.connectedHostSessionId();
     this.state.hostPlayerId = hostPlayerId;
     this.state.standings.clear();
     for (const row of standings) {
@@ -1420,10 +1419,20 @@ export class LobbyRoom extends Room {
     };
   }
 
+  /** Session id of the one connected host, or "" when nobody is connected. */
+  private connectedHostSessionId(): string {
+    let hostPlayerId = "";
+    this.state.players.forEach((player, sessionId) => {
+      if (player.isConnected && player.isHost) hostPlayerId = sessionId;
+    });
+    return hostPlayerId;
+  }
+
   /**
    * Put gameover and the podium into room state, push that patch, then the
    * GameOverEvent. The room stays open on the same code so the host can send
-   * `return_to_lobby`. The code is released when the room actually disposes.
+   * `return_to_lobby`. Nothing here calls `disconnect()` or `client.leave()`.
+   * The code is released when the room actually disposes.
    */
   private endMatch(): void {
     if (this.matchOver) return;
