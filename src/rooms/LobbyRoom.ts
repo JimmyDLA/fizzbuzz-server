@@ -103,6 +103,12 @@ export class LobbyRoom extends Room {
   private isCardLocked: boolean = false;
   /** Set once the podium is in room state and the room is closing. */
   private matchOver: boolean = false;
+  /**
+   * True while the lobby→chart patch is being sent.
+   * Ready flags are still true in that patch. A clock tick inside
+   * broadcastPatch must not treat them as a fresh chart ready check.
+   */
+  private lobbyStartPatch = false;
   /** Session ids inside the reconnect grace window. They hold a seat until they return or the window ends. */
   private graceSessionIds = new Set<string>();
   /** Original join order. A grace reconnect keeps the same number, so host selection stays stable. */
@@ -1178,6 +1184,8 @@ export class LobbyRoom extends Room {
 
   checkAllReady() {
     this.syncReadyCounts();
+    // The lobby start patch still has everyone ready. Do not spin the wheel from that tick.
+    if (this.lobbyStartPatch) return;
     if (this.matchOver) return;
     if (this.clients.length < 1) return;
     let allReady = true;
@@ -1216,9 +1224,26 @@ export class LobbyRoom extends Room {
         if (!hasEnoughConnectedPlayers(this.state.players)) {
           return;
         }
+        // The lobby screen paints these indicators until its navigation effect
+        // runs. Clearing isReady in the same patch flashes every one yellow.
+        // Send the phase change while everyone is still ready, then clear for
+        // the chart ready check. Restart the patch interval so that clear
+        // cannot go out on a tick that is already due.
+        this.lobbyStartPatch = true;
+        try {
+          this.state.phase = "chart";
+          this.state.isBettingRound = this.roundIsBetting(upcomingRoundNumber(this.state.roundCount));
+          this.broadcastPatch();
+        } finally {
+          this.lobbyStartPatch = false;
+        }
         this.clearReadyFlags();
-        this.state.phase = "chart";
-        this.state.isBettingRound = this.roundIsBetting(upcomingRoundNumber(this.state.roundCount));
+        // setInterval does not fire early, but the current one may already be due.
+        // Restarting it keeps the ready clear off the phase-change packet.
+        const patchRate = this.patchRate;
+        if (typeof patchRate === "number" && patchRate > 0) {
+          this.patchRate = patchRate;
+        }
       } else if (this.state.phase === "chart") {
         // No timer and no host override. A card play in flight keeps the Wild Card window.
         // roundCount does not change here. The round this spin plays is roundCount + 1.
