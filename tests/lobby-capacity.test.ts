@@ -145,14 +145,16 @@ describe("lobby start minimum", () => {
     assert.equal(room.state.phase, "chart");
     assert.equal(host.sent.filter((entry) => entry.type === LOBBY_ERROR_EVENT).length, 1);
 
+    // The real wheel still needs two players. The dev menu override may start with one.
     withDevWheel(() => {
       emit(room, "dev_start_wheel", host, { type: "BR", category: "Tapping Race", selectedPlayers: ["host"] });
     });
 
-    assert.equal(room.state.phase, "chart");
-    assert.notEqual(room.state.currentGameType, "BR");
-    assert.equal(room.state.selectedPlayers.length, 0);
-    assert.equal(host.sent.filter((entry) => entry.type === LOBBY_ERROR_EVENT).length, 2);
+    assert.equal(room.state.phase, "wheel");
+    assert.equal(room.state.currentGameType, "BR");
+    assert.equal(room.state.currentCategory, "Tapping Race");
+    assert.deepEqual(room.state.selectedPlayers.toArray(), ["host"]);
+    assert.equal(host.sent.filter((entry) => entry.type === LOBBY_ERROR_EVENT).length, 1);
   });
 
   it("LOB-006: one connected player plus a cached reconnect seat cannot start", () => {
@@ -232,7 +234,7 @@ describe("lobby start minimum", () => {
     assert.equal(room.state.phase, "wheel");
   });
 
-  it("refuses the host dev start after the room drops below two connected players", () => {
+  it("lets the host dev-start the one player still connected", () => {
     const room = bootRoom();
     const host = addPlayer(room, "host", { name: "Ada", host: true, ready: true });
     addPlayer(room, "guest", { name: "Bea", ready: true });
@@ -257,10 +259,11 @@ describe("lobby start minimum", () => {
         selectedPlayers: ["host", "guest"],
       });
     });
-    assert.equal(room.state.phase, "chart");
-    assert.notEqual(room.state.currentGameType, "BR");
-    assert.equal(room.state.selectedPlayers.length, 0);
-    assert.deepEqual(lobbyError(host), notEnoughPlayersError());
+    assert.equal(room.state.phase, "wheel");
+    assert.equal(room.state.currentGameType, "BR");
+    assert.equal(room.state.currentCategory, "Tapping Race");
+    assert.deepEqual(room.state.selectedPlayers.toArray(), ["host"]);
+    assert.equal(lobbyError(host), undefined);
   });
 });
 

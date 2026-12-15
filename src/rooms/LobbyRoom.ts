@@ -48,7 +48,7 @@ const CATEGORIES = ["Tapping Race", "Math Problem", "Hot Potato", "Lumber Cut", 
 const EXCLUDED_TURBO_GAMES = ["Hot Potato", "Rock Paper Scissors", "Simon Says"];
 
 /**
- * Dev-only host tools (`dev_start_wheel`, `dev_award_card`).
+ * Dev-only host tools (`dev_start_wheel`, `dev_award_card`, `dev_force_betting`).
  * Enabled only when ALLOW_DEV_TOOLS=1 and NODE_ENV is "development" or "test".
  * Off by default, including production.
  */
@@ -110,6 +110,12 @@ export class LobbyRoom extends Room {
   private joinOrder = new Map<string, number>();
   /** Stakes have been removed from score for the current betting round. */
   private bettingLocked = false;
+  /**
+   * 1-based rounds queued by `dev_force_betting`.
+   * Removed when that round's resolution finishes. An abort keeps the entry,
+   * because the same round is replayed. Natural multiples of 5 are not stored.
+   */
+  private forcedBettingRounds = new Set<number>();
   /** The pot has been paid or refunded by a game result. Abort will not return it again. */
   private bettingSettled = false;
   /** Players who staked this betting round, in selected order. */
@@ -208,7 +214,10 @@ export class LobbyRoom extends Room {
         }
         // The dev menu is an override. The real wheel and a Wild Card still force
         // Battle Royale on a betting round; only this call passes the override flag.
-        if (!this.forceWheelPhase(message?.type, message?.category, selectedPlayers, true)) {
+        // A round queued by dev_force_betting is a real betting round, so FORCE
+        // START goes to Battle Royale with everyone, the same as the wheel.
+        const forcedBetting = this.forcedBettingRounds.has(this.displayedRoundNumber());
+        if (!this.forceWheelPhase(message?.type, message?.category, selectedPlayers, !forcedBetting)) {
           console.warn("[DevTools] forceWheelPhase failed for dev_start_wheel");
           client.send(LOBBY_ERROR_EVENT, notEnoughPlayersError());
         }
@@ -246,6 +255,29 @@ export class LobbyRoom extends Room {
           message: `Dev granted you a ${cardId} card!`
         });
       }
+    });
+
+    // Queues the next round as a betting round. No payload. The reply goes to
+    // the sender only. A failed gate is dropped with no reply, same as the
+    // other dev commands.
+    this.onMessage("dev_force_betting", (client) => {
+      if (!isDevToolsEnabled()) {
+        console.warn("[DevTools] dev_force_betting rejected: dev tools disabled");
+        return;
+      }
+      const player = this.state.players.get(client.sessionId);
+      if (!this.isCurrentHost(player) || this.matchOver) return;
+
+      const next = this.nextRoundToForce();
+      if (this.roundIsBetting(next)) {
+        client.send("dev_force_betting_result", { status: "already_betting" });
+        return;
+      }
+      this.forcedBettingRounds.add(next);
+      if (this.displayedRoundNumber() === next) {
+        this.state.isBettingRound = true;
+      }
+      client.send("dev_force_betting_result", { status: "queued" });
     });
 
     this.onMessage("game_action", (client, message) => {
@@ -693,8 +725,9 @@ export class LobbyRoom extends Room {
     this.state.lastGameResult = "";
     // roundCount is unchanged, so the same round is replayed. Clear the pot
     // for that replay. A settlement that already moved points stays put.
+    // A queued betting round stays queued, so the replay locks the stake again.
     this.resetBettingAfterAbort();
-    this.state.isBettingRound = isBettingRound(upcomingRoundNumber(this.state.roundCount));
+    this.state.isBettingRound = this.roundIsBetting(upcomingRoundNumber(this.state.roundCount));
   }
 
   onDispose() {
@@ -1171,12 +1204,13 @@ export class LobbyRoom extends Room {
         }
         this.clearReadyFlags();
         this.state.phase = "chart";
-        this.state.isBettingRound = isBettingRound(upcomingRoundNumber(this.state.roundCount));
+        this.state.isBettingRound = this.roundIsBetting(upcomingRoundNumber(this.state.roundCount));
       } else if (this.state.phase === "chart") {
         // No timer and no host override. A card play in flight keeps the Wild Card window.
         // roundCount does not change here. The round this spin plays is roundCount + 1.
-        // A betting round (that value is a positive multiple of 5, including a final one)
-        // forces Battle Royale and locks wagers when the wheel starts.
+        // A betting round (a positive multiple of 5, including a final one, or a
+        // round queued by dev_force_betting) forces Battle Royale and locks wagers
+        // when the wheel starts.
         if (this.isCardLocked || !hasEnoughConnectedPlayers(this.state.players)) {
           return;
         }
@@ -1205,10 +1239,34 @@ export class LobbyRoom extends Room {
     return upcomingRoundNumber(this.state.roundCount);
   }
 
-  /** True when the round on screen is a positive multiple of 5. */
+  /** True when the round on screen is a natural or queued betting round. */
   private roundWillBeBetting(): boolean {
     if (this.matchOver) return false;
-    return isBettingRound(this.displayedRoundNumber());
+    return this.roundIsBetting(this.displayedRoundNumber());
+  }
+
+  /**
+   * Natural every-5th round, or a round the host queued with `dev_force_betting`.
+   */
+  private roundIsBetting(round: number): boolean {
+    return isBettingRound(round) || this.forcedBettingRounds.has(round);
+  }
+
+  /**
+   * The round `dev_force_betting` queues.
+   * Lobby, chart, resolution, and gameover are between spins, so that round
+   * is `roundCount + 1`. Wheel, countdown, and playing are already inside
+   * `roundCount + 1`, so the next round is the one after it.
+   */
+  private nextRoundToForce(): number {
+    if (
+      this.state.phase === "wheel"
+      || this.state.phase === "countdown"
+      || this.state.phase === "playing"
+    ) {
+      return this.state.roundCount + 2;
+    }
+    return upcomingRoundNumber(this.state.roundCount);
   }
 
   /**
@@ -1230,14 +1288,16 @@ export class LobbyRoom extends Room {
     this.bettingStakes.clear();
     this.clearShieldHolds();
     if (this.state.roundCount >= this.state.totalRounds) {
-      this.state.isBettingRound = isBettingRound(this.state.roundCount);
+      this.state.isBettingRound = this.roundIsBetting(this.state.roundCount);
+      this.forcedBettingRounds.delete(this.state.roundCount);
       if (!settled) this.resetBettingDisplay();
       this.endMatch();
       return;
     }
+    this.forcedBettingRounds.delete(this.state.roundCount);
     this.resetBettingDisplay();
     this.state.phase = "chart";
-    this.state.isBettingRound = isBettingRound(upcomingRoundNumber(this.state.roundCount));
+    this.state.isBettingRound = this.roundIsBetting(upcomingRoundNumber(this.state.roundCount));
   }
 
   private fillPodium(): GameOverPayload {
@@ -1616,7 +1676,7 @@ export class LobbyRoom extends Room {
     // One increment, here only. Master and the earned-round lock both read
     // this as "resolution N has started" before cards are dealt.
     this.state.roundCount += 1;
-    this.state.isBettingRound = isBettingRound(this.state.roundCount);
+    this.state.isBettingRound = this.roundIsBetting(this.state.roundCount);
 
     // Double Points adds another +3 on top of the standard +3.
     // A settled betting round already replaced that +3 with the pot, so it
@@ -1651,7 +1711,7 @@ export class LobbyRoom extends Room {
    */
   private lockBettingStakes(): void {
     const round = this.displayedRoundNumber();
-    if (!isBettingRound(round) || this.bettingLocked) return;
+    if (!this.roundIsBetting(round) || this.bettingLocked) return;
     this.state.isBettingRound = true;
 
     const ids: string[] = [];
