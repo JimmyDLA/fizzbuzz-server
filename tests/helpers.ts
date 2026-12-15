@@ -31,7 +31,7 @@ export function client(id: string): Client {
 }
 
 /**
- * Host dev commands (`dev_award_card`, `dev_start_wheel`) run only when both
+ * Host dev commands (`dev_award_card`, `dev_start_wheel`, `dev_force_betting`) run only when both
  * are set. Harmless on a server that does not check them yet.
  */
 export function enableDevTools(): void {

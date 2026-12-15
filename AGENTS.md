@@ -49,7 +49,7 @@ npm start
 
 `PORT` sets the listen port (`src/index.ts`). It defaults to `2567`. Pick another port when a dev server is already running.
 
-Dev tools (`dev_start_wheel`, `dev_award_card`) are on only when `ALLOW_DEV_TOOLS=1` and `NODE_ENV` is `development` or `test`. For a test server:
+Dev tools (`dev_start_wheel`, `dev_award_card`, `dev_force_betting`) are on only when `ALLOW_DEV_TOOLS=1` and `NODE_ENV` is `development` or `test`. For a test server:
 
 ```bash
 ALLOW_DEV_TOOLS=1 NODE_ENV=test PORT=2568 npm start
