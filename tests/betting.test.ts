@@ -287,24 +287,132 @@ describe("wagers", () => {
     room.activeGame = new TappingRace();
     room.applyActiveGameResult();
 
-    // Stakes 0, 1, 3 and pot 4. Weights 3, 2, 1. Shares 0, 2, 2. A 0 stake pays 0.
-    assert.equal(room.state.players.get("ada")?.score, 0);
-    assert.equal(room.state.players.get("ada")?.betPayout, 0);
-    assert.equal(room.state.players.get("ada")?.betNet, 0);
+    // Stakes 0, 1, 3 and pot 4. Rank weights 3, 2, 1, so the shares are 2, 1, 1.
+    // Ada put nothing in and still takes the largest share.
+    assert.equal(room.state.players.get("ada")?.score, 2);
+    assert.equal(room.state.players.get("ada")?.betPayout, 2);
+    assert.equal(room.state.players.get("ada")?.betNet, 2);
     assert.equal(room.state.players.get("ada")?.betRank, 1);
     assert.equal(room.state.players.get("ada")?.drinks, 0);
-    assert.equal(room.state.players.get("bea")?.score, 2);
-    assert.equal(room.state.players.get("bea")?.betPayout, 2);
+    assert.equal(room.state.players.get("bea")?.score, 1);
+    assert.equal(room.state.players.get("bea")?.betPayout, 1);
+    assert.equal(room.state.players.get("bea")?.betNet, 0);
     assert.equal(room.state.players.get("bea")?.drinks, 1);
-    assert.equal(room.state.players.get("cal")?.score, 8);
-    assert.equal(room.state.players.get("cal")?.betPayout, 2);
-    assert.equal(room.state.players.get("cal")?.betNet, -1);
+    assert.equal(room.state.players.get("cal")?.score, 7);
+    assert.equal(room.state.players.get("cal")?.betPayout, 1);
+    assert.equal(room.state.players.get("cal")?.betNet, -2);
     assert.equal(room.state.players.get("cal")?.drinks, 1);
+    assert.equal(room.state.bettingPot, 4);
     assert.equal(room.state.bettingRefunded, false);
     const [paid] = events<BettingPayoutPayload>(broadcasts, BETTING_PAYOUT_EVENT);
     assert.equal(paid.reason, "payout");
     assert.equal(paid.refunded, false);
+    assert.equal(paid.pot, 4);
     assert.equal(paid.payouts.reduce((sum, entry) => sum + entry.payout, 0), 4);
+    const adaPaid = paid.payouts.find((entry) => entry.playerId === "ada");
+    assert.ok(adaPaid);
+    assert.equal(adaPaid.wager, 0);
+    assert.equal(adaPaid.payout, 2);
+    assert.equal(adaPaid.net, 2);
+    assert.equal(adaPaid.rank, 1);
+    assert.equal(adaPaid.net, room.state.players.get("ada")?.betNet);
+    const otherPayouts = paid.payouts
+      .filter((entry) => entry.playerId !== "ada")
+      .map((entry) => entry.payout);
+    assert.ok(otherPayouts.every((payout) => adaPaid.payout > payout));
+  });
+
+  it("pays +0 to a 0-wager player who finishes last", () => {
+    const { room, broadcasts } = bootRoom();
+    addPlayer(room, "ada", { score: 1, host: true });
+    addPlayer(room, "bea", { score: 0 });
+    room.state.roundCount = 4;
+    room.state.players.get("ada")!.gameScore = 10;
+    room.state.players.get("bea")!.gameScore = 1;
+
+    assert.equal(room.startWheelPhase(), true);
+    assert.equal(room.state.bettingPot, 1);
+    assert.equal(room.state.players.get("bea")?.betWager, 0);
+    assert.equal(room.state.players.get("bea")?.betNet, 0);
+
+    room.state.currentCategory = "Tapping Race";
+    room.activeGame = new TappingRace();
+    room.applyActiveGameResult();
+
+    // Rank weights 2 and 1, pot 1. The winner takes the only coin. Bea nets +0.
+    const bea = room.state.players.get("bea")!;
+    const ada = room.state.players.get("ada")!;
+    assert.equal(bea.betRank, 2);
+    assert.equal(bea.betWager, 0);
+    assert.equal(bea.betPayout, 0);
+    assert.equal(bea.betNet, 0);
+    assert.equal(bea.score, 0);
+    assert.equal(ada.betRank, 1);
+    assert.equal(ada.betPayout, 1);
+    assert.equal(ada.betNet, 0);
+    assert.equal(ada.score, 1);
+    assert.equal(ada.betPayout + bea.betPayout, 1);
+    assert.equal(Number.isNaN(bea.betPayout), false);
+    assert.equal(Number.isFinite(bea.betNet), true);
+
+    const [paid] = events<BettingPayoutPayload>(broadcasts, BETTING_PAYOUT_EVENT);
+    assert.equal(paid.reason, "payout");
+    assert.equal(paid.refunded, false);
+    const beaPaid = paid.payouts.find((entry) => entry.playerId === "bea");
+    assert.ok(beaPaid);
+    assert.equal(beaPaid.wager, 0);
+    assert.equal(beaPaid.payout, 0);
+    assert.equal(beaPaid.net, 0);
+    assert.equal(beaPaid.net, bea.betNet);
+  });
+
+  it("pays nothing from an all-zero pot and does not produce NaN", () => {
+    const { room, broadcasts } = bootRoom();
+    addPlayer(room, "ada", { score: 0, host: true });
+    addPlayer(room, "bea", { score: 0 });
+    addPlayer(room, "cal", { score: 0 });
+    room.state.roundCount = 4;
+    room.state.players.get("ada")!.gameScore = 3;
+    room.state.players.get("bea")!.gameScore = 2;
+    room.state.players.get("cal")!.gameScore = 1;
+
+    assert.equal(room.startWheelPhase(), true);
+    assert.equal(room.state.bettingPot, 0);
+
+    room.state.currentCategory = "Tapping Race";
+    room.activeGame = new TappingRace();
+    room.applyActiveGameResult();
+
+    const [paid] = events<BettingPayoutPayload>(broadcasts, BETTING_PAYOUT_EVENT);
+    assert.equal(paid.reason, "payout");
+    assert.equal(paid.refunded, false);
+    assert.equal(paid.pot, 0);
+    assert.equal(room.state.bettingRefunded, false);
+    assert.equal(room.state.bettingPot, 0);
+    assert.deepEqual(
+      ["ada", "bea", "cal"].map((id) => room.state.players.get(id)?.betRank),
+      [1, 2, 3],
+    );
+    for (const id of ["ada", "bea", "cal"]) {
+      const player = room.state.players.get(id)!;
+      assert.equal(player.betWager, 0, id);
+      assert.equal(player.betPayout, 0, id);
+      assert.equal(player.betNet, 0, id);
+      assert.equal(player.score, 0, id);
+      assert.equal(Number.isNaN(player.betPayout), false, id);
+      assert.equal(Number.isFinite(player.betNet), true, id);
+      assert.equal(Number.isFinite(player.score), true, id);
+    }
+    assert.equal(paid.payouts.length, 3);
+    assert.equal(paid.payouts.reduce((sum, entry) => sum + entry.payout, 0), 0);
+    for (const entry of paid.payouts) {
+      assert.equal(entry.wager, 0, entry.playerId);
+      assert.equal(entry.payout, 0, entry.playerId);
+      assert.equal(entry.net, 0, entry.playerId);
+      assert.equal(Number.isNaN(entry.payout), false, entry.playerId);
+      assert.equal(Number.isFinite(entry.net), true, entry.playerId);
+      assert.equal(entry.net, room.state.players.get(entry.playerId)?.betNet);
+    }
   });
 });
 
@@ -1061,7 +1169,7 @@ function assertNoActionRefund(
 }
 
 describe("no-action betting refunds", () => {
-  it("pays 4, 1, 0 when only the winner cut and the other two tie on stakes 3, 2, 0", () => {
+  it("pays 3, 1, 1 by rank when only the winner cut and the other two tie, including a 0 wager", () => {
     const { room } = bootRoom();
     const ada = addPlayer(room, "ada", { score: 3, host: true });
     const bea = addPlayer(room, "bea", { score: 2 });
@@ -1075,12 +1183,15 @@ describe("no-action betting refunds", () => {
     room.activeGame = game;
     room.applyActiveGameResult();
 
-    assert.equal(room.state.players.get("ada")?.betPayout, 4);
+    // Pot 5. Rank weights 3 and 1.5, 1.5. Cal wagered 0 and still shares 2nd.
+    assert.equal(room.state.players.get("ada")?.betPayout, 3);
     assert.equal(room.state.players.get("bea")?.betPayout, 1);
-    assert.equal(room.state.players.get("cal")?.betPayout, 0);
-    assert.equal(room.state.players.get("ada")?.score, 4);
+    assert.equal(room.state.players.get("cal")?.betPayout, 1);
+    assert.equal(room.state.players.get("ada")?.score, 3);
     assert.equal(room.state.players.get("bea")?.score, 1);
-    assert.equal(room.state.players.get("cal")?.score, 0);
+    assert.equal(room.state.players.get("cal")?.score, 1);
+    assert.equal(room.state.players.get("cal")?.betWager, 0);
+    assert.equal(room.state.players.get("cal")?.betNet, 1);
     assert.equal(room.state.players.get("ada")?.betRank, 1);
     assert.equal(room.state.players.get("bea")?.betRank, 2);
     assert.equal(room.state.players.get("cal")?.betRank, 2);

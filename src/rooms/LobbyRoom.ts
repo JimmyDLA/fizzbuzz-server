@@ -1826,15 +1826,13 @@ export class LobbyRoom extends Room {
     }
 
     const placements = standingsForPlayers(seated, resolved, this.state.lastGameResult);
-    const seatedStake = seated.reduce((sum, id) => sum + (this.bettingStakes.get(id) ?? 0), 0);
-    // A scored round still pays by rank when every remaining stake is 0.
-    // The pot is only what a leaver left. Plain rank weights give the winner
-    // the biggest share. A refund is only for no-action or an abort.
-    const stakes: Record<string, number> = {};
-    for (const id of seated) stakes[id] = this.bettingStakes.get(id) ?? 0;
-    const shares = seatedStake === 0
-      ? splitPot(placements, this.state.bettingPot)
-      : splitPot(placements, this.state.bettingPot, stakes);
+    // Every seat still in the round shares the pot by rank, including a
+    // wager of 0. Rank weights do not depend on the wager, so a broke winner
+    // takes the largest share. The pot is only what was locked (min(3, score)
+    // each), including a leaver's stake that stayed behind. A refund is only
+    // for no-action or an abort, and that path still returns each seat its
+    // own stake.
+    const shares = splitPot(placements, this.state.bettingPot);
     this.applyBettingDrinks(placements, resolved);
 
     const payouts: BettingPayoutView[] = [];
