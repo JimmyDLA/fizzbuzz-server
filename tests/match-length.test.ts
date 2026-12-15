@@ -685,7 +685,12 @@ describe("podium", { concurrency: 1 }, () => {
     readyOutOfResolution(room, clients);
 
     assert.equal(room.state.phase, "gameover");
-    assert.deepEqual(timeline, ["patch:gameover:2", "event:gameover:2", "close:gameover:2"]);
+    assert.deepEqual(timeline, [
+      "patch:chart:0",
+      "patch:gameover:2",
+      "event:gameover:2",
+      "close:gameover:2",
+    ]);
     assert.equal(closed.phase, "gameover");
     assert.equal(closed.podiumLength, 2);
     assert.equal(gameOvers(broadcasts)[0].phase, "gameover");
