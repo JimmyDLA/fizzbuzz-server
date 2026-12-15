@@ -206,11 +206,12 @@ export class LobbyRoom extends Room {
       this.state.totalRounds = rounds;
     });
 
-    // Any connected player, after Game Over only. Ignored in every other phase.
+    // Host only, and only after Game Over. A non-host is dropped with no reply,
+    // the same as a message that arrives in any other phase.
     this.onMessage(RETURN_TO_LOBBY_MESSAGE, (client) => {
       if (this.state.phase !== "gameover") return;
       const player = this.state.players.get(client.sessionId);
-      if (!player?.isConnected) return;
+      if (!this.isCurrentHost(player)) return;
       this.returnToLobby();
     });
 
@@ -844,6 +845,8 @@ export class LobbyRoom extends Room {
     if (this.matchOver) {
       // Game over keeps the seat until return_to_lobby, but the socket is gone.
       // A grace window is not started. The transition drops the seat.
+      // Promote a connected host now, while phase is still gameover, so someone
+      // can send return_to_lobby. The earliest remaining connected player gets it.
       const gone = this.state.players.get(client.sessionId);
       if (gone) gone.isConnected = false;
       this.ensureConnectedHost();
@@ -1399,7 +1402,7 @@ export class LobbyRoom extends Room {
 
   /**
    * Put gameover and the podium into room state, push that patch, then the
-   * GameOverEvent. The room stays open on the same code so a player can send
+   * GameOverEvent. The room stays open on the same code so the host can send
    * `return_to_lobby`. The code is released when the room actually disposes.
    */
   private endMatch(): void {

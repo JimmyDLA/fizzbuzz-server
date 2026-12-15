@@ -16,8 +16,9 @@ export const SET_ROUNDS_MESSAGE = "set_rounds";
 export const GAME_OVER_EVENT = "GameOverEvent";
 
 /**
- * Any connected player may send this after Game Over. There is no payload.
- * The room ignores it unless `phase` is `gameover`.
+ * The connected host may send this after Game Over. There is no payload.
+ * The room ignores it unless `phase` is `gameover`, and ignores it from
+ * anyone who is not that host. No reply is sent in either case.
  * On accept, `phase` becomes `lobby` for every client still in the room.
  */
 export const RETURN_TO_LOBBY_MESSAGE = "return_to_lobby";

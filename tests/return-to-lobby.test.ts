@@ -149,6 +149,21 @@ function beginGrace(room: LobbyRoom, client: FakeClient): Promise<unknown> {
   return room.onLeave(client as unknown as Client, 1006);
 }
 
+/** Goes through onJoin, so host selection uses real join order. */
+function joinPlayer(room: LobbyRoom, id: string): FakeClient {
+  const client: FakeClient = {
+    sessionId: id,
+    sent: [],
+    send(type, payload) {
+      this.sent.push({ type, payload });
+    },
+    enqueueRaw() {},
+  };
+  room.clients.push(client as unknown as LobbyRoom["clients"][number]);
+  room.onJoin(client as unknown as Client, { name: id });
+  return client;
+}
+
 function returnToLobby(room: LobbyRoom, client: FakeClient, payload?: unknown): void {
   emit(room, RETURN_TO_LOBBY_MESSAGE, client, payload);
 }
@@ -273,7 +288,13 @@ describe("return to lobby", { concurrency: 1 }, () => {
       room.gameLoopInterval = setInterval(() => { ticks += 1; }, 50);
       internals(room).shieldHoldTimer = setTimeout(() => { ticks += 100; }, 30);
 
+      const repliesBefore = beaClient.sent.length;
       returnToLobby(room, beaClient, { source: "home" });
+      assert.equal(room.state.phase, "gameover");
+      assert.equal(ada.score, 18);
+      assert.equal(beaClient.sent.length, repliesBefore);
+
+      returnToLobby(room, adaClient, { source: "home" });
 
       assert.equal(room.state.phase, "lobby");
       assert.equal(room.roomId, roomId);
@@ -376,10 +397,12 @@ describe("return to lobby", { concurrency: 1 }, () => {
       assert.equal(room.state.podium.some((entry) => entry.playerId === "cal"), true);
 
       returnToLobby(room, clients[2]);
+      returnToLobby(room, clients[1], {});
       assert.equal(room.state.phase, "gameover");
       assert.equal(room.state.players.has("cal"), true);
+      assert.equal(clients[1].sent.length, 0);
 
-      returnToLobby(room, clients[1], {});
+      returnToLobby(room, clients[0], {});
       assert.equal(room.state.phase, "lobby");
       assert.equal(room.state.players.has("cal"), false);
       assert.equal(room.state.players.get("ada")?.isHost, true);
@@ -408,6 +431,82 @@ describe("return to lobby", { concurrency: 1 }, () => {
     }
   });
 
+  it("accepts return_to_lobby from the host and ignores every other player", () => {
+    const { room, clients } = seat(["ada", "bea", "cal"]);
+    try {
+      reachGameOver(room, clients);
+      const ada = room.state.players.get("ada");
+      assert.ok(ada);
+      ada.score = 8;
+
+      returnToLobby(room, clients[1], {});
+      returnToLobby(room, clients[2]);
+      assert.equal(room.state.phase, "gameover");
+      assert.equal(ada.score, 8);
+      assert.equal(ada.isHost, true);
+      assert.equal(clients[1].sent.length, 0);
+      assert.equal(clients[2].sent.length, 0);
+
+      returnToLobby(room, clients[0], { source: "home" });
+      assert.equal(room.state.phase, "lobby");
+      assert.equal(ada.score, 0);
+      assert.equal(ada.isHost, true);
+      assert.equal(room.state.players.get("bea")?.isHost, false);
+    } finally {
+      shutdown(room);
+    }
+  });
+
+  it("promotes the earliest remaining player when the host has left before Game Over", async () => {
+    const room = bootRoom();
+    const ada = joinPlayer(room, "ada");
+    const bea = joinPlayer(room, "bea");
+    const cal = joinPlayer(room, "cal");
+    const pending = beginGrace(room, ada);
+    try {
+      assert.equal(room.state.phase, "lobby");
+      assert.equal(room.state.players.get("ada")?.isHost, false);
+      assert.equal(room.state.players.get("ada")?.isConnected, false);
+      assert.equal(room.state.players.get("bea")?.isHost, true);
+      assert.equal(room.state.players.get("cal")?.isHost, false);
+
+      reachGameOver(room, [ada, bea, cal]);
+      assert.equal(room.state.phase, "gameover");
+      assert.equal(room.state.players.get("bea")?.isHost, true);
+      assert.equal(room.state.players.get("ada")?.isHost, false);
+      assert.equal(room.state.players.has("ada"), true);
+
+      const beaPlayer = room.state.players.get("bea");
+      assert.ok(beaPlayer);
+      beaPlayer.score = 6;
+      returnToLobby(room, cal);
+      assert.equal(room.state.phase, "gameover");
+      assert.equal(room.state.players.get("bea")?.score, 6);
+      assert.equal(room.state.players.has("ada"), true);
+      assert.equal(cal.sent.length, 0);
+
+      returnToLobby(room, bea);
+      assert.equal(room.state.phase, "lobby");
+      assert.equal(room.state.players.has("ada"), false);
+      assert.equal(room.state.players.get("bea")?.isHost, true);
+      assert.equal(room.state.players.get("cal")?.isHost, false);
+      assert.equal(room.state.players.get("bea")?.score, 0);
+
+      await Promise.race([
+        pending,
+        new Promise((_, reject) => {
+          const timer = setTimeout(() => reject(new Error("grace reconnection was not cancelled")), 1000);
+          pending.finally(() => clearTimeout(timer));
+        }),
+      ]);
+      await Promise.resolve();
+      assert.equal(room.state.players.has("ada"), false);
+      assert.equal(internals(room).disconnectedPlayersCache.has("ada"), false);
+    } finally {
+      shutdown(room);
+    }
+  });
+
   it("drops a player who leaves on the Game Over screen and keeps a connected host", async () => {
     const { room, clients } = seat(["ada", "bea", "cal"]);
     try {
@@ -420,8 +519,15 @@ describe("return to lobby", { concurrency: 1 }, () => {
       assert.equal(room.state.players.get("ada")?.isConnected, false);
       assert.equal(room.state.players.get("ada")?.isHost, false);
       assert.equal(room.state.players.get("bea")?.isHost, true);
+      assert.equal(room.state.players.get("cal")?.isHost, false);
 
       returnToLobby(room, clients[2]);
+      assert.equal(room.state.phase, "gameover");
+      assert.equal(room.state.players.has("ada"), true);
+      assert.equal(room.state.players.get("bea")?.isHost, true);
+      assert.equal(clients[2].sent.length, 0);
+
+      returnToLobby(room, clients[1]);
       assert.equal(room.state.phase, "lobby");
       assert.equal(room.state.players.has("ada"), false);
       assert.equal(room.state.players.get("bea")?.isHost, true);
@@ -449,6 +555,9 @@ describe("return to lobby", { concurrency: 1 }, () => {
       internals(room).bettingLocked = true;
       internals(room).bettingStakes.set("ada", 3);
       returnToLobby(room, clients[1]);
+      assert.equal(room.state.phase, "gameover");
+      assert.equal(ada.score, 11);
+      returnToLobby(room, clients[0]);
 
       assert.equal(room.state.phase, "lobby");
       assert.equal(room.state.roundCount, 0);
