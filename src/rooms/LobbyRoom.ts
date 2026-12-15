@@ -1,5 +1,5 @@
 import { Room, Client, CloseCode, ServerError } from "@colyseus/core";
-import { DrinkChain, LobbyState, Player, PodiumEntry } from "./schema/LobbyState";
+import { DrinkChain, LobbyState, Player, PodiumEntry, StandingEntry } from "./schema/LobbyState";
 import { GameResult, IMiniGame } from "../games/IMiniGame";
 import { TappingRace } from "../games/TappingRace";
 import { MathProblem } from "../games/MathProblem";
@@ -38,6 +38,7 @@ import {
   RankedPlayer,
   SET_ROUNDS_MESSAGE,
   buildPodium,
+  buildStandings,
   isRoundChoice,
   upcomingRoundNumber,
 } from "./matchLength";
@@ -1351,13 +1352,30 @@ export class LobbyRoom extends Room {
 
   private fillPodium(): GameOverPayload {
     const ranked: RankedPlayer[] = [];
-    // Rank every seat still in the room. A reconnect-grace seat is disconnected
-    // but not removed, so it keeps its place. A consented leave has already
-    // deleted that player.
-    this.state.players.forEach((player, id) => {
-      ranked.push({ id, name: player.name, score: player.score });
+    // Rank every seat still in the room. A player connected at Game Over is
+    // included. A reconnect-grace seat is disconnected but not removed, so it
+    // keeps its place and its points. A consented leave, or a grace window
+    // that already expired, has already deleted that player.
+    this.state.players.forEach((player, sessionId) => {
+      ranked.push({ id: sessionId, name: player.name, score: player.score });
     });
+    const standings = buildStandings(ranked);
     const seats = buildPodium(ranked);
+    let hostPlayerId = "";
+    this.state.players.forEach((player, sessionId) => {
+      if (player.isConnected && player.isHost) hostPlayerId = sessionId;
+    });
+    this.state.hostPlayerId = hostPlayerId;
+    this.state.standings.clear();
+    for (const row of standings) {
+      const entry = new StandingEntry();
+      entry.sessionId = row.sessionId;
+      entry.name = row.name;
+      entry.points = row.points;
+      entry.place = row.place;
+      entry.tied = row.tied;
+      this.state.standings.push(entry);
+    }
     this.state.podium.clear();
     for (const seat of seats) {
       const entry = new PodiumEntry();
@@ -1371,6 +1389,8 @@ export class LobbyRoom extends Room {
       roundCount: this.state.roundCount,
       totalRounds: this.state.totalRounds,
       podium: seats,
+      standings,
+      hostPlayerId,
     };
   }
 
