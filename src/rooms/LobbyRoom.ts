@@ -35,6 +35,7 @@ import { LOBBY_ERROR_EVENT, invalidRoundsError, notEnoughPlayersError, notHostEr
 import {
   GAME_OVER_EVENT,
   GameOverPayload,
+  RETURN_TO_LOBBY_MESSAGE,
   RankedPlayer,
   SET_ROUNDS_MESSAGE,
   buildPodium,
@@ -203,6 +204,15 @@ export class LobbyRoom extends Room {
         return;
       }
       this.state.totalRounds = rounds;
+    });
+
+    // Host only, and only after Game Over. A non-host is dropped with no reply,
+    // the same as a message that arrives in any other phase.
+    this.onMessage(RETURN_TO_LOBBY_MESSAGE, (client) => {
+      if (this.state.phase !== "gameover") return;
+      const player = this.state.players.get(client.sessionId);
+      if (!this.isCurrentHost(player)) return;
+      this.returnToLobby();
     });
 
     this.onMessage("dev_start_wheel", (client, message) => {
@@ -832,7 +842,17 @@ export class LobbyRoom extends Room {
   }
 
   async onLeave(client: Client, code?: number) {
-    if (this.matchOver) return;
+    if (this.matchOver) {
+      // Game over keeps the seat until return_to_lobby, but the socket is gone.
+      // A grace window is not started. The transition drops the seat.
+      // Promote a connected host now, while phase is still gameover, so someone
+      // can send return_to_lobby. The earliest remaining connected player gets it.
+      const gone = this.state.players.get(client.sessionId);
+      if (gone) gone.isConnected = false;
+      this.ensureConnectedHost();
+      this.syncReadyCounts();
+      return;
+    }
     const player = this.state.players.get(client.sessionId);
     if (!player) return;
 
@@ -900,17 +920,23 @@ export class LobbyRoom extends Room {
         this.ensureConnectedHost();
         this.checkAllReady();
       } catch (e) {
-        console.log(client.sessionId, "grace period expired!");
-        // Save stats to cache
-        this.disconnectedPlayersCache.set(player.name.toLowerCase(), {
-          score: player.score,
-          drinks: player.drinks,
-          cards: cardsArray,
-          cardAcquiredAt,
-          cardEarnedRounds,
-          activeEffects: player.activeEffects || "{}"
-        });
-        this.removePlayer(client.sessionId);
+        // return_to_lobby already removed this seat and must not cache the old
+        // match onto a later join. A grace timeout that still owns the seat
+        // saves the player and drops the seat, as before.
+        if (!this.state.players.has(client.sessionId)) {
+          console.log(client.sessionId, "reconnection cancelled.");
+        } else {
+          console.log(client.sessionId, "grace period expired!");
+          this.disconnectedPlayersCache.set(player.name.toLowerCase(), {
+            score: player.score,
+            drinks: player.drinks,
+            cards: cardsArray,
+            cardAcquiredAt,
+            cardEarnedRounds,
+            activeEffects: player.activeEffects || "{}"
+          });
+          this.removePlayer(client.sessionId);
+        }
       } finally {
         this.graceSessionIds.delete(client.sessionId);
       }
@@ -1376,12 +1402,13 @@ export class LobbyRoom extends Room {
 
   /**
    * Put gameover and the podium into room state, push that patch, then the
-   * GameOverEvent, then dispose the room so its code is freed.
+   * GameOverEvent. The room stays open on the same code so the host can send
+   * `return_to_lobby`. The code is released when the room actually disposes.
    */
   private endMatch(): void {
     if (this.matchOver) return;
-    // The podium snapshot keeps one connected host. Closing the room does not
-    // run onLeave's promotion, because matchOver returns first.
+    // The podium snapshot keeps one connected host. Later leaves during
+    // gameover mark the seat disconnected and promote a connected host.
     this.ensureConnectedHost();
     this.matchOver = true;
     if (this.gameLoopInterval) {
@@ -1394,7 +1421,129 @@ export class LobbyRoom extends Room {
     this.state.phase = "gameover";
     this.broadcastPatch();
     this.broadcast(GAME_OVER_EVENT, payload);
-    void this.disconnect();
+  }
+
+  /**
+   * Game over → waiting lobby of this same room.
+   * Absent seats, including a reconnect-grace reservation, are dropped first.
+   * Per-game fields reset in the same patch as `phase = "lobby"`. Ready flags
+   * stay as they were in that patch and clear on the next one, so the lobby
+   * indicators cannot flash (same split as the lobby → chart start).
+   */
+  private returnToLobby(): void {
+    if (this.state.phase !== "gameover") return;
+
+    this.dropAbsentSeats();
+    this.resetPerGameState();
+    this.state.phase = "lobby";
+    this.broadcastPatch();
+    this.clearReadyFlags();
+    // A patch tick that is already due must not carry the ready clear.
+    const patchRate = this.patchRate;
+    if (typeof patchRate === "number" && patchRate > 0) {
+      this.patchRate = patchRate;
+    }
+    this.matchOver = false;
+    console.log("[Lobby] Returned to the waiting lobby.");
+  }
+
+  /** Seats with no live socket, including reconnect grace. No ghost roster. */
+  private dropAbsentSeats(): void {
+    const live = new Set<string>();
+    for (const client of this.clients) live.add(client.sessionId);
+
+    const absent: string[] = [];
+    this.state.players.forEach((player, sessionId) => {
+      if (!player.isConnected || this.graceSessionIds.has(sessionId) || !live.has(sessionId)) {
+        absent.push(sessionId);
+      }
+    });
+
+    const dropping = new Set(absent);
+    for (const sessionId of absent) {
+      this.graceSessionIds.delete(sessionId);
+      const client = this.clients.find((entry) => entry.sessionId === sessionId);
+      if (client) this.clients.delete(client);
+      if (this.state.players.has(sessionId)) this.removePlayer(sessionId);
+    }
+    this.cancelPendingReconnections(dropping);
+    this.disconnectedPlayersCache.clear();
+    this.ensureConnectedHost();
+  }
+
+  /**
+   * Reject grace reconnections and clear their seat timers.
+   * The seat is already gone, so the onLeave catch must not cache the match.
+   */
+  private cancelPendingReconnections(sessionIds: ReadonlySet<string>): void {
+    const internal = this as unknown as {
+      _reconnections: Record<string, [string, { reject: (reason?: unknown) => void }]>;
+      _reservedSeatTimeouts: Record<string, ReturnType<typeof setTimeout>>;
+    };
+    for (const sessionId of sessionIds) {
+      const timer = internal._reservedSeatTimeouts?.[sessionId];
+      if (timer) clearTimeout(timer);
+    }
+    for (const entry of Object.values(internal._reconnections ?? {})) {
+      if (!entry || !sessionIds.has(entry[0])) continue;
+      entry[1].reject(false);
+    }
+  }
+
+  /**
+   * Fresh match on the seats that stayed. Does not touch phase, ready flags,
+   * names, host, or the room code. `score` is the coin total; a new seat
+   * starts at 0, matching onJoin.
+   */
+  private resetPerGameState(): void {
+    if (this.gameLoopInterval) {
+      clearInterval(this.gameLoopInterval);
+      this.gameLoopInterval = null;
+    }
+    this.activeGame = null;
+    this.isCardLocked = false;
+    this.lobbyStartPatch = false;
+    this.stopPendingDiscardTimers();
+    this.clearShieldHolds();
+    this.clearDrinkChains();
+    this.bettingLocked = false;
+    this.bettingSettled = false;
+    this.bettingPlayerIds = [];
+    this.bettingStakes.clear();
+    this.forcedBettingRounds.clear();
+    this.disconnectedPlayersCache.clear();
+    this.cardAcquiredAt.clear();
+    this.nextAcquiredAt = 1;
+
+    this.state.currentGameType = "";
+    this.state.currentCategory = "";
+    this.state.selectedPlayers.clear();
+    this.state.timer = 0;
+    this.state.lastWinners.clear();
+    this.state.lastLosers.clear();
+    this.state.lastGameResult = "";
+    this.state.roundCount = 0;
+    this.state.podium.clear();
+    this.state.isBettingRound = false;
+    this.state.bettingPot = 0;
+    this.state.bettingRefunded = false;
+    this.state.wheelLanded = false;
+
+    this.state.players.forEach((player) => {
+      player.score = 0;
+      player.drinks = 0;
+      player.gameScore = 0;
+      player.gameData = "";
+      player.cards.clear();
+      player.earnedRounds.clear();
+      player.activeEffects = "";
+      player.betWager = 0;
+      player.betPayout = 0;
+      player.betNet = 0;
+      player.betRank = 0;
+      player.pendingDiscard = false;
+      player.pendingDiscardDeadline = 0;
+    });
   }
 
   /**

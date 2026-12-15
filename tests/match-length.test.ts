@@ -591,7 +591,7 @@ describe("round counter", { concurrency: 1 }, () => {
     assert.equal(room.state.phase, "gameover");
     assert.equal(room.state.roundCount, 15);
     assert.equal(room.state.totalRounds, 15);
-    assert.equal(closed.count, 1);
+    assert.equal(closed.count, 0, "game over keeps the room open");
     assert.equal(spins(broadcasts).length, 15);
   });
 });
@@ -665,7 +665,7 @@ describe("podium", { concurrency: 1 }, () => {
     ]);
   });
 
-  it("closes after the default 10 rounds with a two-place podium", () => {
+  it("reaches game over after the default 10 rounds with a two-place podium", () => {
     const { room, clients, closed, broadcasts, timeline } = seat(["ada", "bea"], {
       scores: { ada: 8, bea: 2 },
       drinks: { ada: 0, bea: 6 },
@@ -692,15 +692,12 @@ describe("podium", { concurrency: 1 }, () => {
       "patch:chart:0",
       "patch:gameover:2",
       "event:gameover:2",
-      "close:gameover:2",
     ]);
-    assert.equal(closed.phase, "gameover");
-    assert.equal(closed.podiumLength, 2);
     assert.equal(gameOvers(broadcasts)[0].phase, "gameover");
     assert.equal(gameOvers(broadcasts)[0].podiumLength, 2);
     assert.equal(room.state.roundCount, 10);
     assert.equal(room.state.totalRounds, 10);
-    assert.equal(closed.count, 1);
+    assert.equal(closed.count, 0, "game over keeps the room open");
     assert.equal(spins(broadcasts).length, 10);
     const expected = [
       { place: 1, playerId: "ada", name: "ada", score: 8 },
@@ -725,7 +722,7 @@ describe("podium", { concurrency: 1 }, () => {
     setRounds(room, clients[0], 50);
     assert.equal(room.state.phase, "gameover");
     assert.equal(room.state.roundCount, 10);
-    assert.equal(closed.count, 1);
+    assert.equal(closed.count, 0, "game over keeps the room open");
     assert.equal(spins(broadcasts).length, 10);
     assert.equal(room.startWheelPhase(), false);
     assert.deepEqual(lobbyError(clients[0]), roundsLockedError());
@@ -792,7 +789,7 @@ describe("podium", { concurrency: 1 }, () => {
       { place: 3, playerId: "dee", name: "dee", score: 7 },
     ];
     assert.equal(room.state.phase, "gameover");
-    assert.equal(closed.count, 1);
+    assert.equal(closed.count, 0, "game over keeps the room open");
     assert.deepEqual(podiumFromState(room), expected);
     assert.deepEqual(gameOvers(broadcasts)[0].payload, {
       roundCount: 10,
@@ -840,7 +837,7 @@ describe("podium", { concurrency: 1 }, () => {
     readyOutOfResolution(room, clients);
 
     assert.equal(room.state.phase, "gameover");
-    assert.equal(closed.count, 1);
+    assert.equal(closed.count, 0, "game over keeps the room open");
     // Round 10 locks 3, 3, and 1 and never plays. Cal leaves, and that 1-point
     // stake goes to Ada because she was seated first. Bea stays at 8.
     assert.deepEqual(podiumFromState(room), [
@@ -853,7 +850,7 @@ describe("podium", { concurrency: 1 }, () => {
     await finishGrace(room, clients[1], grace);
   });
 
-  it("applies double points and a shield before the podium, then closes", () => {
+  it("applies double points and a shield before the podium", () => {
     const { room, clients, closed, broadcasts } = seat(["ada", "bea"]);
     enterChart(room, clients);
     playRounds(room, clients, 9);
@@ -887,7 +884,7 @@ describe("podium", { concurrency: 1 }, () => {
     readyOutOfResolution(room, clients);
     assert.equal(room.state.phase, "gameover");
     assert.equal(room.state.roundCount, 10);
-    assert.equal(closed.count, 1);
+    assert.equal(closed.count, 0, "game over keeps the room open");
     assert.deepEqual(podiumFromState(room), [
       { place: 1, playerId: "ada", name: "ada", score: 6 },
       { place: 2, playerId: "bea", name: "bea", score: 0 },

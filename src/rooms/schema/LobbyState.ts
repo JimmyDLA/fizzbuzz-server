@@ -76,7 +76,11 @@ export class PodiumEntry extends Schema {
 
 export class LobbyState extends Schema {
   @type({ map: Player }) players = new MapSchema<Player>();
-  @type("string") phase: string = "lobby"; // lobby, chart, wheel, countdown, playing, resolution, gameover
+  /**
+   * lobby, chart, wheel, countdown, playing, resolution, gameover.
+   * `return_to_lobby` during gameover sets this back to `lobby` on every client.
+   */
+  @type("string") phase: string = "lobby";
   @type("string") currentGameType: string = "";
   @type("string") currentCategory: string = "";
   @type(["string"]) selectedPlayers = new ArraySchema<string>();
@@ -96,7 +100,7 @@ export class LobbyState extends Schema {
   @type("number") roundCount: number = 0;
   /** Host-chosen match length. Default 10. One of 10, 15, 20, 30, 40, 50. */
   @type("number") totalRounds: number = DEFAULT_TOTAL_ROUNDS;
-  /** Empty until the match ends. Places 1–3, with tied players sharing a place. */
+  /** Empty until the match ends. Places 1–3, with tied players sharing a place. Cleared on return to the lobby. */
   @type([PodiumEntry]) podium = new ArraySchema<PodiumEntry>();
   /** Connected players with isReady. Chart shows readyCount/connectedCount. */
   @type("number") readyCount: number = 0;
