@@ -74,6 +74,20 @@ export class PodiumEntry extends Schema {
   @type("number") score: number = 0;
 }
 
+/**
+ * One row of the final standings. Every seat still held at Game Over.
+ * `sessionId` is the Colyseus session id (`players` map key). `points` is
+ * the final score. `place` is the competition rank. `tied` is true when
+ * another row shares that place.
+ */
+export class StandingEntry extends Schema {
+  @type("string") sessionId: string = "";
+  @type("string") name: string = "";
+  @type("number") points: number = 0;
+  @type("number") place: number = 0;
+  @type("boolean") tied: boolean = false;
+}
+
 export class LobbyState extends Schema {
   @type({ map: Player }) players = new MapSchema<Player>();
   /**
@@ -135,4 +149,22 @@ export class LobbyState extends Schema {
    * The app dims Respin while this is false.
    */
   @type("boolean") wheelLanded: boolean = false;
+  /**
+   * Empty until the match ends. Every seat still in the room at Game Over,
+   * including a reconnect-grace seat (`isConnected` false, not removed).
+   * A consented leave is already gone, so that player is absent.
+   * Competition ranking: tied points share a place and the next place skips
+   * (1, 1, 3). Ordered by place, then session id.
+   * Cleared together with `podium` and `hostPlayerId` when the room returns
+   * to the lobby. Appended, with `hostPlayerId`, after every field current
+   * app builds already decode, so those schema indexes stay the same.
+   */
+  @type([StandingEntry]) standings = new ArraySchema<StandingEntry>();
+  /**
+   * Session id of the one connected host at Game Over. Same id as
+   * `standings[].sessionId`. Empty before then, and empty when nobody is
+   * connected. Cleared with `standings` when the room returns to the lobby.
+   * The Game Over footer reads this if the `players` map is not available.
+   */
+  @type("string") hostPlayerId: string = "";
 }

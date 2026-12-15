@@ -41,8 +41,10 @@ export function upcomingRoundNumber(roundCount: number): number {
 }
 
 export interface RankedPlayer {
+  /** Colyseus session id. The `players` map key, also stored on `Player.id`. */
   id: string;
   name: string;
+  /** Final points. `Player.score` once the last resolution has finished. */
   score: number;
 }
 
@@ -53,22 +55,57 @@ export interface PodiumSeat {
   score: number;
 }
 
+/**
+ * One row of the final standings.
+ * `sessionId` is the Colyseus session id so a client can mark YOU without
+ * comparing names. `points` is that seat's final score. `place` is the
+ * competition rank (1, 1, 3). `tied` is true when another row shares `place`,
+ * so the client can show T-1ST without scanning the list.
+ */
+export interface Standing {
+  sessionId: string;
+  name: string;
+  points: number;
+  place: number;
+  tied: boolean;
+}
+
 export interface GameOverPayload {
   roundCount: number;
   totalRounds: number;
+  /** Places 1–3 of `standings`, with the podium's existing field names. */
   podium: PodiumSeat[];
+  /** Every seat still held at Game Over. Same ranking as `podium`. */
+  standings: Standing[];
+  /**
+   * Session id of the one connected host at Game Over.
+   * Same id as `standings[].sessionId` and `podium[].playerId`.
+   * Empty when nobody is connected. The footer uses this if `players` is gone.
+   */
+  hostPlayerId: string;
 }
 
 /**
- * Competition ranking for places 1, 2, and 3.
- * Tied scores share a place and the next place skips by the size of the tie:
- * two players on the top score are both place 1, and the next score is place 3.
- * Everyone on a place of 1, 2, or 3 is included, so a tie can put more than
- * three players on the podium. A place above 3 is omitted. Fewer than three
- * distinct places omit the missing ones. Within a shared place, seats are
- * ordered by player id. That order is not a rank. Points are the only input.
+ * Final standings for the seats the caller still holds at Game Over.
+ *
+ * Competition ranking: equal points share a place, and the next place skips
+ * by the size of the tie (1, 1, 3). Rows are ordered by place, then by
+ * session id ascending (`a.id < b.id`). That id order is a stable tie-break,
+ * not a further rank. Names are not compared. Points are the only rank input.
+ * An all-zero board is one shared place 1, still ordered by session id.
+ * `tied` is true on every row of a place that more than one seat holds,
+ * and false when a seat is alone in its place, including a one-player match.
+ *
+ * Who is passed in:
+ * - A player connected at Game Over is included.
+ * - A player who disconnected mid-game and still holds a seat (reconnect
+ *   grace: `isConnected === false`, still in `players`) is included, with
+ *   the points still on that seat.
+ * - A consented leave, or a grace window that already expired, has removed
+ *   the seat. That player is omitted, and places are computed only among
+ *   the seats that remain.
  */
-export function buildPodium(players: readonly RankedPlayer[]): PodiumSeat[] {
+export function buildStandings(players: readonly RankedPlayer[]): Standing[] {
   const ranked = [...players].sort((a, b) => {
     if (b.score !== a.score) return b.score - a.score;
     if (a.id < b.id) return -1;
@@ -76,24 +113,45 @@ export function buildPodium(players: readonly RankedPlayer[]): PodiumSeat[] {
     return 0;
   });
 
-  const seats: PodiumSeat[] = [];
+  const rows: Standing[] = [];
   let index = 0;
   while (index < ranked.length) {
-    const score = ranked[index].score;
+    const points = ranked[index].score;
     let end = index + 1;
-    while (end < ranked.length && ranked[end].score === score) end += 1;
+    while (end < ranked.length && ranked[end].score === points) end += 1;
     const place = index + 1;
-    if (place > 3) break;
+    const tied = end - index > 1;
     for (let cursor = index; cursor < end; cursor += 1) {
       const player = ranked[cursor];
-      seats.push({
-        place,
-        playerId: player.id,
+      rows.push({
+        sessionId: player.id,
         name: player.name,
-        score,
+        points,
+        place,
+        tied,
       });
     }
     index = end;
   }
-  return seats;
+  return rows;
+}
+
+/**
+ * Places 1, 2, and 3 from `buildStandings`, mapped onto the podium fields.
+ * Tied scores share a place and the next place skips by the size of the tie:
+ * two players on the top score are both place 1, and the next score is place 3.
+ * Everyone on a place of 1, 2, or 3 is included, so a tie can put more than
+ * three players on the podium. A place above 3 is omitted. Fewer than three
+ * distinct places omit the missing ones. Within a shared place, seats stay
+ * in session-id order. That order is not a rank. Points are the only input.
+ */
+export function buildPodium(players: readonly RankedPlayer[]): PodiumSeat[] {
+  return buildStandings(players)
+    .filter((row) => row.place <= 3)
+    .map((row) => ({
+      place: row.place,
+      playerId: row.sessionId,
+      name: row.name,
+      score: row.points,
+    }));
 }

@@ -222,6 +222,16 @@ function podiumFromState(room: LobbyRoom) {
   }));
 }
 
+function standingsFromState(room: LobbyRoom) {
+  return room.state.standings.toArray().map((entry) => ({
+    sessionId: entry.sessionId,
+    name: entry.name,
+    points: entry.points,
+    place: entry.place,
+    tied: entry.tied,
+  }));
+}
+
 /** Abnormal close. Only CloseCode.CONSENTED (4000) removes the seat immediately. */
 function beginGrace(room: LobbyRoom, client: FakeClient): Promise<unknown> {
   (client as FakeClient & { reconnectionToken?: string }).reconnectionToken = `${client.sessionId}-grace`;
@@ -703,12 +713,20 @@ describe("podium", { concurrency: 1 }, () => {
       { place: 1, playerId: "ada", name: "ada", score: 8 },
       { place: 2, playerId: "bea", name: "bea", score: 2 },
     ];
+    const standings = [
+      { sessionId: "ada", name: "ada", points: 8, place: 1, tied: false },
+      { sessionId: "bea", name: "bea", points: 2, place: 2, tied: false },
+    ];
     assert.deepEqual(podiumFromState(room), expected);
+    assert.deepEqual(standingsFromState(room), standings);
+    assert.equal(room.state.hostPlayerId, "ada");
     assert.equal(gameOvers(broadcasts).length, 1);
     assert.deepEqual(gameOvers(broadcasts)[0].payload, {
       roundCount: 10,
       totalRounds: 10,
       podium: expected,
+      standings,
+      hostPlayerId: "ada",
     });
 
     ready(room, clients[0]);
@@ -788,15 +806,28 @@ describe("podium", { concurrency: 1 }, () => {
       { place: 3, playerId: "cal", name: "cal", score: 7 },
       { place: 3, playerId: "dee", name: "dee", score: 7 },
     ];
+    const standings = [
+      { sessionId: "ada", name: "ada", points: 12, place: 1, tied: true },
+      { sessionId: "bea", name: "bea", points: 12, place: 1, tied: true },
+      { sessionId: "cal", name: "cal", points: 7, place: 3, tied: true },
+      { sessionId: "dee", name: "dee", points: 7, place: 3, tied: true },
+      { sessionId: "eve", name: "eve", points: 1, place: 5, tied: false },
+    ];
     assert.equal(room.state.phase, "gameover");
     assert.equal(closed.count, 0, "game over keeps the room open");
     assert.deepEqual(podiumFromState(room), expected);
+    assert.deepEqual(standingsFromState(room), standings);
+    assert.equal(room.state.hostPlayerId, "ada");
     assert.deepEqual(gameOvers(broadcasts)[0].payload, {
       roundCount: 10,
       totalRounds: 10,
       podium: expected,
+      standings,
+      hostPlayerId: "ada",
     });
+    assert.equal(room.state.players.get("dee")?.isConnected, false);
     assert.equal(room.state.players.get("eve")?.score, 1);
+    assert.ok(standingsFromState(room).some((row) => row.sessionId === "eve"));
     assert.ok(!podiumFromState(room).some((seat) => seat.playerId === "eve"));
     assert.ok(!podiumFromState(room).some((seat) => seat.place === 2));
   });
