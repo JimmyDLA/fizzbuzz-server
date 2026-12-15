@@ -450,6 +450,7 @@ export class LobbyRoom extends Room {
 
     // Check if player is reconnecting with the same name
     let existingPlayerId: string | null = null;
+    let rejoined = false;
     this.state.players.forEach((p, sessionId) => {
       if (p.name.toLowerCase() === nameLower && !p.isConnected) {
         existingPlayerId = sessionId;
@@ -481,6 +482,7 @@ export class LobbyRoom extends Room {
       this.clearPendingDiscardTimer(existingPlayerId);
       this.cardAcquiredAt.delete(existingPlayerId);
       this.state.players.delete(existingPlayerId);
+      rejoined = true;
       console.log(`[Rejoin] ${player.name} rejoined from active disconnected session.`);
     } else if (this.disconnectedPlayersCache.has(nameLower)) {
       // Inherit stats from cache
@@ -496,6 +498,7 @@ export class LobbyRoom extends Room {
         }
       }
       this.disconnectedPlayersCache.delete(nameLower);
+      rejoined = true;
       console.log(`[Rejoin] ${player.name} rejoined from offline cache.`);
     }
 
@@ -506,6 +509,16 @@ export class LobbyRoom extends Room {
     this.ensureConnectedHost();
     // A joiner is not ready. Re-check so they cannot inherit an all-ready spin.
     this.checkAllReady();
+    if (rejoined) this.pushRejoinedGameState(client.sessionId);
+  }
+
+  /**
+   * Name-rejoin builds a new player and does not copy gameData.
+   * The active game, if it cares, writes the live round onto that seat.
+   */
+  private pushRejoinedGameState(sessionId: string): void {
+    if (this.state.phase !== "playing") return;
+    this.activeGame?.onPlayerReconnect?.(sessionId, this.state);
   }
 
   /** Original join position. Unchanged when a grace player reconnects with the same session. */
@@ -836,6 +849,7 @@ export class LobbyRoom extends Room {
         await this.allowReconnection(client, RECONNECT_GRACE_SECONDS);
         console.log(client.sessionId, "successfully reconnected!");
         player.isConnected = true;
+        this.pushRejoinedGameState(client.sessionId);
         this.ensureConnectedHost();
         this.checkAllReady();
       } catch (e) {
