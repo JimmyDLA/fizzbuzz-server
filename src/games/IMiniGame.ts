@@ -40,4 +40,10 @@ export interface IMiniGame {
   onTick(state: LobbyState): void;
   onEnd(state: LobbyState): GameResult;
   onPlayerDisconnect?(sessionId: string, state: LobbyState): void;
+  /**
+   * A seat connected again while this round is still on screen.
+   * Simon Says uses this to copy the live phase onto that player.
+   * Games that do not implement it are left untouched.
+   */
+  onPlayerReconnect?(sessionId: string, state: LobbyState): void;
 }

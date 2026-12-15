@@ -234,7 +234,7 @@ describe("lobby start minimum", () => {
     assert.equal(room.state.phase, "wheel");
   });
 
-  it("lets the host dev-start the one player still connected", () => {
+  it("keeps a normal start closed below two players, and lets the host dev-start the one still connected", () => {
     const room = bootRoom();
     const host = addPlayer(room, "host", { name: "Ada", host: true, ready: true });
     addPlayer(room, "guest", { name: "Bea", ready: true });
