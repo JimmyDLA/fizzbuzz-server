@@ -4,7 +4,9 @@ import { LobbyState } from "../rooms/schema/LobbyState";
 
 /**
  * GO stays up after playback and before the input countdown.
- * It is not taken out of the input window.
+ * Taps during GO count the same as taps during input. The countdown
+ * still starts afterward at full length, so this beat is added to the
+ * answer window instead of taken out of it.
  */
 export const GO_PHASE_MS = 800;
 
@@ -58,6 +60,9 @@ function detach(handle: { unref?: () => void } | null | undefined): void {
 /**
  * Phases synced on every selected player's `gameData.phase`:
  * `watch` while the pattern plays, `go` for `GO_PHASE_MS`, then `input`.
+ * Taps count during `go` and `input`. Taps during `watch` are ignored.
+ * A tap that would end the round during `go` is remembered and applied
+ * when `input` starts, so the phase timer is not cancelled early.
  * `LobbyState.timer` counts the input window down, one second at a time,
  * starting at `simonSaysInputSeconds`. Watch ends on a millisecond timer
  * at `simonSaysPlaybackMs`, not on the room's 1s tick.
@@ -67,6 +72,12 @@ export class SimonSays implements IMiniGame {
   private stopped = false;
   private phaseToken = 0;
   private inputGeneration = 0;
+  /**
+   * A tap during `go` already finished the pattern or eliminated everyone.
+   * `enterInput` applies that result. Resolving inside `go` would clear
+   * the phase timer and skip the rest of the answer window.
+   */
+  private resolveOnInput = false;
   private phaseTimer: ReturnType<typeof setTimeout> | null = null;
   private inputInterval: ReturnType<typeof setInterval> | null = null;
   private inputEndTimer: ReturnType<typeof setTimeout> | null = null;
@@ -77,6 +88,7 @@ export class SimonSays implements IMiniGame {
 
   onInit(state: LobbyState): void {
     this.stopped = false;
+    this.resolveOnInput = false;
     this.runId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
     runIds.set(state, this.runId);
     this.stopTimers();
@@ -113,7 +125,7 @@ export class SimonSays implements IMiniGame {
       try { gameData = JSON.parse(firstPlayer.gameData); } catch (e) { return; }
 
       if (gameData.isGameOver) return;
-      if (gameData.phase !== "input") return;
+      if (gameData.phase !== "go" && gameData.phase !== "input") return;
       if (!gameData.activePlayers.includes(id)) return;
 
       const progress = gameData.progress[id] || 0;
@@ -122,6 +134,15 @@ export class SimonSays implements IMiniGame {
       if (progress >= gameData.sequence.length) return;
 
       const expected = gameData.sequence[progress];
+
+      // Ending the round here would clear the GO timer. Keep the tap and
+      // resolve it when input starts, so GO still elapses first.
+      const holdForInput = (): boolean => {
+        if (gameData.phase !== "go") return false;
+        this.resolveOnInput = true;
+        this.syncGameData(state, gameData);
+        return true;
+      };
 
       if (message.color === expected) {
         gameData.progress[id] = progress + 1;
@@ -139,6 +160,7 @@ export class SimonSays implements IMiniGame {
         });
 
         if (allFinished) {
+          if (holdForInput()) return;
           const isMultiplayer = state.selectedPlayers.length > 1;
           if (isMultiplayer && gameData.activePlayers.length === 1) {
             // The last remaining player completed the round successfully!
@@ -159,6 +181,7 @@ export class SimonSays implements IMiniGame {
 
         const isMultiplayer = state.selectedPlayers.length > 1;
         if (gameData.activePlayers.length === 0) {
+          if (holdForInput()) return;
           gameData.isGameOver = true;
           // Tie between all players who started the current round active, unless it's round 1 (nobody completed round 1)
           if (gameData.currentRound === 1) {
@@ -323,6 +346,12 @@ export class SimonSays implements IMiniGame {
     const gameData = this.live(state, "watch");
     if (!gameData) return;
     gameData.phase = "go";
+    // The answer window opens here. Drop the previous round's progress so
+    // a tap during GO starts this sequence at zero.
+    gameData.progress = {};
+    gameData.activePlayers.forEach((id: string) => {
+      gameData.progress[id] = 0;
+    });
     this.displayedTimer = CLOCK_HOLD_SECONDS;
     state.timer = CLOCK_HOLD_SECONDS;
     this.syncGameData(state, gameData);
@@ -332,10 +361,19 @@ export class SimonSays implements IMiniGame {
   private enterInput(state: LobbyState): void {
     const gameData = this.live(state, "go");
     if (!gameData) return;
+    const resolve = this.resolveOnInput;
+    this.resolveOnInput = false;
     gameData.phase = "input";
+    // Taps during GO already moved these numbers. Filling only the gaps
+    // keeps that progress and still shows 0 for anyone who has not tapped.
     gameData.activePlayers.forEach((id: string) => {
-      gameData.progress[id] = 0;
+      if (typeof gameData.progress[id] !== "number") gameData.progress[id] = 0;
     });
+    if (resolve) {
+      this.syncGameData(state, gameData);
+      this.finishInput(state);
+      return;
+    }
     const seconds = simonSaysInputSeconds(gameData.sequence.length);
     this.displayedTimer = seconds;
     state.timer = seconds;
