@@ -120,4 +120,15 @@ export class LobbyState extends Schema {
    * can still see that the last pot was returned.
    */
   @type("boolean") bettingRefunded: boolean = false;
+  /**
+   * True after this round's wheel has committed a result: a normal spin,
+   * a Respin's replacement spin, a Wild Card, or a dev start.
+   * False before that commit (lobby and chart), the instant a Respin is
+   * accepted (until `startWheelPhase` commits the replacement), and again
+   * when the next chart is shown or the round aborts back to the chart.
+   * Stays true through countdown, playing, and resolution.
+   * Respin is playable only while this is true and `phase` is `wheel` or `chart`.
+   * The app dims Respin while this is false.
+   */
+  @type("boolean") wheelLanded: boolean = false;
 }

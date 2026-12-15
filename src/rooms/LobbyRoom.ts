@@ -314,8 +314,15 @@ export class LobbyRoom extends Room {
       }
 
       if (cardId === "RESPIN") {
-        if ((this.state.phase === "wheel" || this.state.phase === "chart") && !this.isCardLocked) {
+        // Same silent miss as the phase and lock gates: nothing is sent, and the card stays.
+        // A committed result is required. Accepting the play clears it until the replacement spin commits.
+        if (
+          (this.state.phase === "wheel" || this.state.phase === "chart") &&
+          !this.isCardLocked &&
+          this.state.wheelLanded
+        ) {
           this.isCardLocked = true;
+          this.state.wheelLanded = false;
           this.removeCardAt(player, cardIndex);
 
           // Reset ready status for all players
@@ -731,6 +738,7 @@ export class LobbyRoom extends Room {
     this.clearDrinkChains();
     this.clearShieldHolds();
     this.state.phase = "chart";
+    this.state.wheelLanded = false;
     this.state.timer = 0;
     this.state.selectedPlayers.clear();
     this.state.players.forEach(p => {
@@ -1233,6 +1241,7 @@ export class LobbyRoom extends Room {
         try {
           this.state.phase = "chart";
           this.state.isBettingRound = this.roundIsBetting(upcomingRoundNumber(this.state.roundCount));
+          this.state.wheelLanded = false;
           this.broadcastPatch();
         } finally {
           this.lobbyStartPatch = false;
@@ -1337,6 +1346,7 @@ export class LobbyRoom extends Room {
     this.resetBettingDisplay();
     this.state.phase = "chart";
     this.state.isBettingRound = this.roundIsBetting(upcomingRoundNumber(this.state.roundCount));
+    this.state.wheelLanded = false;
   }
 
   private fillPodium(): GameOverPayload {
@@ -1526,6 +1536,7 @@ export class LobbyRoom extends Room {
     this.state.selectedPlayers.clear();
     contestantIds.slice(0, requiredPlayers).forEach(id => this.state.selectedPlayers.push(id));
     this.lockBettingStakes();
+    this.state.wheelLanded = true;
 
     this.broadcast("SpinWheelEvent", {
       type: this.state.currentGameType,
@@ -1580,6 +1591,7 @@ export class LobbyRoom extends Room {
     this.state.selectedPlayers.clear();
     contestantIds.forEach(id => this.state.selectedPlayers.push(id));
     this.lockBettingStakes();
+    this.state.wheelLanded = true;
 
     this.broadcast("SpinWheelEvent", {
       type: this.state.currentGameType,

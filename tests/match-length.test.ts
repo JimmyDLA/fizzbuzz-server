@@ -467,6 +467,9 @@ describe("round counter", { concurrency: 1 }, () => {
     const { room, clients } = seat(["ada", "bea", "cal"]);
     try {
       enterChart(room, clients);
+      spin(room, clients);
+      assert.equal(room.state.phase, "wheel");
+      assert.equal(room.state.wheelLanded, true);
       const ada = room.state.players.get("ada");
       assert.ok(ada);
       ada.cards.push("RESPIN");
