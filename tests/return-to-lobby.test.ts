@@ -340,6 +340,8 @@ describe("return to lobby", { concurrency: 1 }, () => {
       assert.equal(room.state.lastGameResult, "");
       assert.equal(room.state.drinkChains.size, 0);
       assert.equal(room.state.podium.length, 0);
+      assert.equal(room.state.standings.length, 0);
+      assert.equal(room.state.hostPlayerId, "");
       assert.equal(room.state.readyCount, 0);
       assert.equal(room.state.connectedCount, 2);
       assert.equal(room.activeGame, null);
@@ -408,6 +410,8 @@ describe("return to lobby", { concurrency: 1 }, () => {
       assert.equal(room.state.players.get("ada")?.isHost, true);
       assert.equal(room.state.players.get("bea")?.isHost, false);
       assert.equal(room.state.podium.length, 0);
+      assert.equal(room.state.standings.length, 0);
+      assert.equal(room.state.hostPlayerId, "");
       assert.equal(internals(room).graceSessionIds.has("cal"), false);
 
       await Promise.race([
@@ -657,6 +661,8 @@ describe("return to lobby", { concurrency: 1 }, () => {
       assert.equal(state.roundCount, 0);
       assert.equal(state.wheelLanded, false);
       assert.equal(state.podium.length, 0);
+      assert.equal(state.standings.length, 0);
+      assert.equal(state.hostPlayerId, "");
       assert.equal(state.players.get("ada")?.isReady, true);
       assert.equal(state.players.get("bea")?.isReady, true);
       assert.equal(state.players.get("ada")?.score, 0);

@@ -1544,6 +1544,8 @@ export class LobbyRoom extends Room {
     this.state.lastGameResult = "";
     this.state.roundCount = 0;
     this.state.podium.clear();
+    this.state.standings.clear();
+    this.state.hostPlayerId = "";
     this.state.isBettingRound = false;
     this.state.bettingPot = 0;
     this.state.bettingRefunded = false;
