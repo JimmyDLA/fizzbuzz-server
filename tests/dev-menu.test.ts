@@ -168,6 +168,7 @@ describe("dev menu", { concurrency: 1 }, () => {
         room.state.currentCategory = "Tapping Race";
         room.state.selectedPlayers.clear();
         room.state.selectedPlayers.push("bea");
+        room.state.wheelLanded = true;
         const play = () => emit(room, "use_card", "bea", {
           cardId,
           ...(cardId === "WILD CARD" ? { category: "Trivia", type: "1v1", selectedPlayers: ["ada", "bea"] } : {}),

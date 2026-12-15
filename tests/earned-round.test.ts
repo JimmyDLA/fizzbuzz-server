@@ -155,6 +155,7 @@ function armWheel(room: LobbyRoom, sessionId: string): void {
   room.state.currentCategory = "Tapping Race";
   room.state.selectedPlayers.clear();
   room.state.selectedPlayers.push(sessionId);
+  room.state.wheelLanded = true;
 }
 
 describe("earned round is stamped once, in awardCard", () => {
