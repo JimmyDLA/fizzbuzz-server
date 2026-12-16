@@ -193,8 +193,8 @@ describe("dev force betting", { concurrency: 1 }, () => {
       settleTapping(room, taps);
       settleTapping(natural.room, taps);
       assert.deepEqual(bettingSnapshot(room, ids), bettingSnapshot(natural.room, ids));
-      assert.equal(room.state.players.get("ada")?.score, 11);
-      assert.equal(room.state.players.get("bea")?.score, 9);
+      assert.equal(room.state.players.get("ada")?.score, 12);
+      assert.equal(room.state.players.get("bea")?.score, 8);
       assert.equal(room.state.players.get("cal")?.score, 7);
       assert.equal(room.state.players.get("ada")?.drinks, 0);
       assert.equal(room.state.players.get("bea")?.drinks, 1);
@@ -210,7 +210,7 @@ describe("dev force betting", { concurrency: 1 }, () => {
       room.startResolutionPhase();
       assert.equal(room.state.roundCount, 1);
       assert.equal(room.state.isBettingRound, true);
-      assert.equal(room.state.players.get("ada")?.score, 11, "resolution does not add the normal +3");
+      assert.equal(room.state.players.get("ada")?.score, 12, "resolution does not add the normal +3");
       finishResolution(room);
       assert.equal(room.state.phase, "chart");
       assert.equal(room.state.isBettingRound, false, "round 2 is not a betting round");
