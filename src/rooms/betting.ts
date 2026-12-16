@@ -177,29 +177,20 @@ function lcm(a: number, b: number): number {
 }
 
 /**
- * Pot split. Rank weight is n for 1st down to 1 for last. Tied players each
- * take the average of the weights of the places they occupy, as an exact
- * fraction. A stake of 0 pays 0.
- * Exact share is pot × (stake × weight) / Σ(stake × weight). Omit `stakes`
- * to give every player a stake of 1, which is the plain-rank split.
- * Each player is floored. One leftover pass visits rank groups by fractional
- * remainder, highest first, and a better rank wins a remainder tie. Only a
- * group whose remainder is above 0 can take points, and only when the leftover
- * covers every eligible member. A zero remainder is never given points in the
- * pass. In the stake-weighted split only members with a stake above 0 are
- * eligible. A covered group is awarded whole, walked from the largest original
- * remainder to the smallest. Earliest input order breaks a remainder tie.
- * A leftover point that would pay a worse place more than a better place who
- * staked at least as much is redirected to the tied top group. Redirected
- * points count for whoever receives them, and the group's leftover still drops
- * by its eligible size. Anything still left goes out one point per group per
- * pass: skipped groups first, then awarded groups, wrapping while points
- * remain. That point goes to the member with the fewest leftover points so
- * far, then the largest original remainder, then the earliest input order.
- * Remainders stay the numerators from the initial floor. Equal stakes share a
- * remainder, so the fewest-points rule keeps those tied leaders within 1. A
- * worse place with a higher stake may still receive more than a better place.
- * The shares add up to `pot`.
+ * Pot split. Place weight is n² for 1st down to 1² for last. Tied players
+ * each take the average of the squared weights of the places they occupy, as
+ * an exact fraction. Omit `stakes` to give every player a stake of 1, which
+ * is the plain-rank split a betting round uses: every seat is paid by rank,
+ * including a wager of 0. The pot itself is still the sum of the locked
+ * stakes, min(3, score) each.
+ * Exact share is pot × (stake × weight) / Σ(stake × weight). A stake of 0
+ * has weight 0 and is paid 0. Each share is floored. Leftover points go out
+ * by simple largest remainder: the biggest remainder first, a better place
+ * wins a remainder tie, and earliest input order breaks a tie on the same
+ * place. Squared weights keep a better place from receiving less than a worse
+ * place when stakes are equal. Tied players then differ by at most one coin.
+ * A worse place who staked more may still receive more than a better place.
+ * The shares of a positive-weight split add up to `pot`.
  */
 export function splitPot(
   placements: readonly Placement[],
@@ -226,7 +217,7 @@ export function splitPot(
     playerId: string;
     rank: number;
     stake: number;
-    /** Average place-weight, in lowest terms. */
+    /** Average squared place-weight, in lowest terms. */
     weightNum: number;
     weightDen: number;
     order: number;
@@ -244,7 +235,7 @@ export function splitPot(
     const groupSize = end - index;
     let weightSum = 0;
     for (let offset = 0; offset < groupSize; offset += 1) {
-      weightSum += n - (rank + offset) + 1;
+      weightSum += (n - (rank + offset) + 1) ** 2;
     }
     const divisor = gcd(weightSum, groupSize);
     const weightNum = weightSum / divisor;
@@ -287,73 +278,17 @@ export function splitPot(
   }
   let leftover = safePot - members.reduce((sum, member) => sum + member.floor, 0);
   const extra = new Map<string, number>();
-  const give = (member: Member) => {
-    extra.set(member.playerId, (extra.get(member.playerId) ?? 0) + 1);
-  };
-  const payoutOf = (member: Member) => member.floor + (extra.get(member.playerId) ?? 0);
-  const received = (member: Member) => extra.get(member.playerId) ?? 0;
-  const eligibleIn = (group: Member[]) => group
+  const byRemainder = members
     .filter((member) => member.stake > 0)
     .sort((a, b) => {
       if (a.remainder !== b.remainder) return b.remainder - a.remainder;
+      if (a.rank !== b.rank) return a.rank - b.rank;
       return a.order - b.order;
     });
-  /** Fewest leftover points, then largest original remainder, then earliest seat. */
-  const pickLeftover = (eligible: readonly Member[]) => eligible.reduce((best, member) => {
-    const receivedDiff = received(member) - received(best);
-    if (receivedDiff !== 0) return receivedDiff < 0 ? member : best;
-    if (member.remainder !== best.remainder) return member.remainder > best.remainder ? member : best;
-    return member.order < best.order ? member : best;
-  });
-  const topEligible = eligibleIn(groups[0] ?? []);
-  const giveWithGuard = (member: Member) => {
-    const next = payoutOf(member) + 1;
-    const overtakesBetterPlace = members.some((other) => (
-      other.stake > 0
-      && other.rank < member.rank
-      && member.stake <= other.stake
-      && payoutOf(other) < next
-    ));
-    const inTopGroup = topEligible.includes(member);
-    if (overtakesBetterPlace && topEligible.length > 0 && !inTopGroup) {
-      give(pickLeftover(topEligible));
-      return;
-    }
-    give(member);
-  };
-
-  const byRemainder = groups
-    .map((group) => {
-      const eligible = eligibleIn(group);
-      const remainder = eligible.reduce((best, member) => Math.max(best, member.remainder), 0);
-      return { eligible, remainder, rank: group[0]?.rank ?? 0 };
-    })
-    .filter((group) => group.eligible.length > 0)
-    .sort((a, b) => {
-      if (a.remainder !== b.remainder) return b.remainder - a.remainder;
-      return a.rank - b.rank;
-    });
-
-  const skipped: typeof byRemainder = [];
-  const awarded: typeof byRemainder = [];
-  for (const group of byRemainder) {
-    if (group.remainder <= 0) continue;
-    if (leftover < group.eligible.length) {
-      skipped.push(group);
-      continue;
-    }
-    for (const member of group.eligible) giveWithGuard(member);
-    leftover -= group.eligible.length;
-    awarded.push(group);
-  }
-
-  const oneAtATime = [...skipped, ...awarded];
-  let cursor = 0;
-  while (leftover > 0 && oneAtATime.length > 0) {
-    const chosen = pickLeftover(oneAtATime[cursor % oneAtATime.length].eligible);
-    giveWithGuard(chosen);
+  for (const member of byRemainder) {
+    if (leftover <= 0) break;
+    extra.set(member.playerId, (extra.get(member.playerId) ?? 0) + 1);
     leftover -= 1;
-    cursor += 1;
   }
 
   return members.map((member) => ({
