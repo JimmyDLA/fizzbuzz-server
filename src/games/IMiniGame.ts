@@ -13,9 +13,10 @@ export interface GameResult {
   losers: string[];
   /**
    * Players who shared the decisive tie.
-   * Non-RPS score ties list the players who all win. RPS lists both players,
-   * who still lose. Screen Painting lists everyone at the top coverage, while
-   * only the earliest selected id is a winner.
+   * Non-RPS score ties list the players who all win. A finished RPS match has
+   * one winner and one loser; tied throws are replayed and are not reported
+   * here. Screen Painting lists everyone at the top coverage, while only the
+   * earliest selected id is a winner.
    * A no-action round leaves this empty.
    */
   tiedIds: string[];
@@ -39,4 +40,10 @@ export interface IMiniGame {
   onTick(state: LobbyState): void;
   onEnd(state: LobbyState): GameResult;
   onPlayerDisconnect?(sessionId: string, state: LobbyState): void;
+  /**
+   * A seat connected again while this round is still on screen.
+   * Simon Says uses this to copy the live phase onto that player.
+   * Games that do not implement it are left untouched.
+   */
+  onPlayerReconnect?(sessionId: string, state: LobbyState): void;
 }

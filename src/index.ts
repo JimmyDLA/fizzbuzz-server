@@ -5,6 +5,17 @@ import express from "express";
 import cors from "cors";
 import { LobbyRoom } from "./rooms/LobbyRoom";
 import { PracticeRoom } from "./rooms/PracticeRoom";
+import { installLobbyFullRoomError } from "./rooms/lobbyErrors";
+
+// Default to development and enable dev tools for local server runs
+if (!process.env.NODE_ENV) {
+  process.env.NODE_ENV = "development";
+}
+if (process.env.NODE_ENV === "development" && process.env.ALLOW_DEV_TOOLS === undefined) {
+  process.env.ALLOW_DEV_TOOLS = "1";
+}
+
+installLobbyFullRoomError();
 
 const app = express();
 app.use(cors());
