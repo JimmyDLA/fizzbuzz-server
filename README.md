@@ -9,7 +9,7 @@ FizzBuzz is an interactive multiplayer party game where players connect to a sha
 - **Real-time State Synchronization:** Powered by Colyseus for ultra-low latency multiplayer game loops.
 - **Dynamic Game Modes:** Supports 1v1, 2v2 Team Battles, and Free-for-all Battle Royale (BR).
 - **Practice Mode:** A dedicated, consequence-free practice state that allows players to try out games together before putting drinks on the line.
-- **12 Interactive Mini-Games:**
+- **13 Interactive Mini-Games:**
   - 🏎️ **Tapping Race**: Mash the button as fast as possible.
   - 🧠 **Trivia**: Answer general knowledge questions correctly.
   - ➕ **Math Problem**: Solve rapid-fire math equations.
@@ -22,6 +22,7 @@ FizzBuzz is an interactive multiplayer party game where players connect to a sha
   - 🔤 **Scrabble (Anagram Sprint)**: Unscramble letter tiles into valid words.
   - 🎨 **Screen Painting**: Swipe to cover the screen in paint before anyone else.
   - 🧩 **Perfection**: Drag shapes into their cutouts before the pop timer springs.
+  - 📍 **Stake Your Claim**: Claim one of four territories on the grid. Bigger territories pay more, and a shared claim pays in full.
 - **Automated Leaderboards:** Computes individual and team tallies instantly at the end of each round.
 
 ## Tech Stack
@@ -64,7 +65,7 @@ FizzBuzz is an interactive multiplayer party game where players connect to a sha
 - **`src/rooms/LobbyRoom.ts`**: The core room where all players connect. Handles the wheel spinning, player readiness, mode selections, and phase transitions (chart -> wheel -> ready -> playing -> resolution).
 - **Room codes:** Each live lobby gets a unique code from `1000` to `9999`. Reservations are per process, in memory. Running multiple server processes would need a shared store such as Redis or Colyseus presence to guarantee unique codes.
 - **`src/rooms/schema/LobbyState.ts`**: The synchronized schema that tracks the players, scores, active game phase, and practice states.
-- **`src/games/`**: Contains the isolated logic for each of the 12 mini-games, implementing the `IMiniGame` interface for consistent `onInit`, `onMessage`, `onTick`, and `onEnd` lifecycle hooks.
+- **`src/games/`**: Contains the isolated logic for each of the 13 mini-games, implementing the `IMiniGame` interface for consistent `onInit`, `onMessage`, `onTick`, and `onEnd` lifecycle hooks.
 
 ## License
 

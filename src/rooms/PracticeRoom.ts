@@ -11,6 +11,7 @@ import { Cyclone } from "../games/Cyclone";
 import { BalloonInflate } from "../games/BalloonInflate";
 import { SimonSays } from "../games/SimonSays";
 import { Scrabble } from "../games/Scrabble";
+import { StakeYourClaim } from "../games/StakeYourClaim";
 
 export class PracticeRoom extends Room {
   state!: LobbyState;
@@ -72,6 +73,7 @@ export class PracticeRoom extends Room {
       case "Balloon Inflate": this.activeGame = new BalloonInflate(); break;
       case "Simon Says": this.activeGame = new SimonSays(); break;
       case "Scrabble": this.activeGame = new Scrabble(); break;
+      case "Stake Your Claim": this.activeGame = new StakeYourClaim(); break;
       default: this.activeGame = new TappingRace(); break;
     }
   }
