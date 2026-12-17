@@ -142,9 +142,10 @@ function placementRows(lastGameResult: string): LeaderboardRow[] | null {
       timeline?: unknown;
     };
     if (!parsed) return null;
-    // Tapping, Cyclone, Lumber, Balloon, Simon, Scrabble, Screen Painting, and
-    // Perfection report scoreValue on leaderboard. Math and Trivia report it
-    // on timeline. Hot Potato and Rock Paper Scissors have no scoreValue.
+    // Tapping, Cyclone, Lumber, Balloon, Simon, Scrabble, Screen Painting,
+    // Perfection, and Stake Your Claim report scoreValue on leaderboard.
+    // Math and Trivia report it on timeline. Hot Potato and Rock Paper
+    // Scissors have no scoreValue.
     for (const key of ["leaderboard", "timeline"] as const) {
       const rows = parsed[key];
       if (!Array.isArray(rows)) continue;

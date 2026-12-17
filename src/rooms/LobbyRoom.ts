@@ -13,6 +13,7 @@ import { SimonSays } from "../games/SimonSays";
 import { Scrabble } from "../games/Scrabble";
 import { ScreenPainting } from "../games/ScreenPainting";
 import { Perfection } from "../games/Perfection";
+import { STAKE_YOUR_CLAIM, StakeYourClaim } from "../games/StakeYourClaim";
 import { applyDoublePoints, applyDrinks, applyNoActionRound, scoreGameResult } from "./scoring";
 import {
   BETTING_PAYOUT_EVENT,
@@ -46,7 +47,7 @@ import {
 import { specialtyCardDropPool, specialtyCardRarity } from "./specialtyCards";
 
 const GAME_TYPES = ["1v1", "2v2", "BR"];
-const CATEGORIES = ["Tapping Race", "Math Problem", "Hot Potato", "Lumber Cut", "Trivia", "Rock Paper Scissors", "Cyclone", "Balloon Inflate", "Simon Says", "Scrabble", "Screen Painting", "Perfection"];
+const CATEGORIES = ["Tapping Race", "Math Problem", "Hot Potato", "Lumber Cut", "Trivia", "Rock Paper Scissors", "Cyclone", "Balloon Inflate", "Simon Says", "Scrabble", "Screen Painting", "Perfection", STAKE_YOUR_CLAIM];
 const EXCLUDED_TURBO_GAMES = ["Hot Potato", "Rock Paper Scissors", "Simon Says"];
 
 /**
@@ -1851,6 +1852,11 @@ export class LobbyRoom extends Room {
       case "Perfection":
         this.activeGame = new Perfection();
         this.state.timer = 40; // Race against time
+        break;
+      case STAKE_YOUR_CLAIM:
+        this.activeGame = new StakeYourClaim();
+        // Intro, the 10s pick window, and reveal own the clock. Hold it off the 20s default.
+        this.state.timer = 1;
         break;
       default:
         this.activeGame = new TappingRace();
