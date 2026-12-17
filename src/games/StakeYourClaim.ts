@@ -10,9 +10,9 @@ import { LobbyState } from "../rooms/schema/LobbyState";
  * shared section pays its full points to every player on it.
  *
  * Grid: 8 columns × 12 rows (96 cells), row-major, row 0 at the top.
- * Minimum section size: 10. Minimum gap between consecutive sorted sizes: 8.
- * Those floors keep every territory visible and at least a row apart, so the
- * order is readable without a tiny sliver or a one-cell photo finish.
+ * Minimum section size: 10. Consecutive sorted sizes sit in a per-round gap
+ * band that tightens from round 1 to round 4, so the largest territory gets
+ * harder to judge. Round 1 allows gaps of 8–10; round 4 allows 2–4.
  *
  * Section ids are shuffled. Cell counts, ranks, and points stay server-side
  * until reveal. Picking ends early when every active player has locked a
@@ -33,16 +33,37 @@ export const GRID_COLS = 8;
 /** Rows. Height of the portrait play area. 8×12 = 96 cells. */
 export const GRID_ROWS = 12;
 export const SECTION_COUNT = 4;
+/** No territory is smaller than this. The gap bands keep real rounds well above it. */
 export const MIN_SECTION_SIZE = 10;
-/** Consecutive sizes, once sorted, differ by at least this many cells. */
-export const MIN_SIZE_GAP = 8;
+
+/**
+ * Inclusive gap between consecutive section sizes once they are sorted.
+ * Both ends drop every round, so a later round is a closer call than an earlier one.
+ * The examples are one legal split, not the only one. Every split still sums to 96.
+ * Round 1: 8–10, e.g. 12, 20, 28, 36.
+ * Round 2: 6–7, e.g. 15, 21, 27, 33.
+ * Round 3: 4–5, e.g. 18, 22, 26, 30.
+ * Round 4: 2–4, e.g. 20, 22, 25, 29.
+ */
+export const ROUND_GAP_BANDS: readonly { readonly round: number; readonly minGap: number; readonly maxGap: number }[] = [
+  { round: 1, minGap: 8, maxGap: 10 },
+  { round: 2, minGap: 6, maxGap: 7 },
+  { round: 3, minGap: 4, maxGap: 5 },
+  { round: 4, minGap: 2, maxGap: 4 },
+];
+
+export interface GapBand {
+  round: number;
+  minGap: number;
+  maxGap: number;
+}
 
 export const ROUND_COUNT = 4;
 /** "ROUND X/4" over the grid before claims open. */
 export const INTRO_MS = 2000;
 export const PICK_SECONDS = 10;
 /** How long the scored board stays up before the next round. */
-export const REVEAL_MS = 3000;
+export const REVEAL_MS = 5000;
 
 /** Index 0 is the largest section. */
 export const RANK_POINTS = [5, 3, 2, 1] as const;
@@ -159,27 +180,41 @@ export function canonicalLayout(cells: readonly number[]): string {
   return encoded;
 }
 
-function sizeTuples(): number[][] {
+export function gapBandForRound(round: number): GapBand {
+  const band = ROUND_GAP_BANDS[round - 1];
+  if (band) return band;
+  return ROUND_GAP_BANDS[0];
+}
+
+function sizeTuples(band: GapBand): number[][] {
   const tuples: number[][] = [];
   for (let smallest = MIN_SECTION_SIZE; smallest <= CELL_COUNT; smallest++) {
-    for (let second = smallest + MIN_SIZE_GAP; second <= CELL_COUNT; second++) {
-      for (let third = second + MIN_SIZE_GAP; third <= CELL_COUNT; third++) {
+    for (let second = smallest + band.minGap; second <= smallest + band.maxGap; second++) {
+      for (let third = second + band.minGap; third <= second + band.maxGap; third++) {
         const largest = CELL_COUNT - (smallest + second + third);
-        if (largest >= third + MIN_SIZE_GAP) tuples.push([smallest, second, third, largest]);
+        const gap = largest - third;
+        if (gap >= band.minGap && gap <= band.maxGap) tuples.push([smallest, second, third, largest]);
       }
     }
   }
   return tuples;
 }
 
-const SIZE_TUPLES = sizeTuples();
+const TUPLES_BY_ROUND: number[][][] = ROUND_GAP_BANDS.map((band) => {
+  const tuples = sizeTuples(band);
+  if (tuples.length === 0) {
+    throw new Error(`Stake Your Claim round ${band.round} has no legal size split`);
+  }
+  return tuples;
+});
 
 /**
  * Problems that make a layout illegal. Empty means the layout is playable:
- * 4 orthogonally connected sections, unique sizes, minimum size, minimum gap,
- * and every cell assigned exactly once.
+ * 4 orthogonally connected sections, unique sizes, minimum size, the round's
+ * gap band, and every cell assigned exactly once.
+ * `round` selects the band. It defaults to round 1.
  */
-export function layoutProblems(layout: ClaimLayout): string[] {
+export function layoutProblems(layout: ClaimLayout, round = 1): string[] {
   const problems: string[] = [];
   if (layout.cols !== GRID_COLS || layout.rows !== GRID_ROWS) problems.push("dimensions");
   if (layout.cells.length !== CELL_COUNT) problems.push("coverage");
@@ -206,8 +241,10 @@ export function layoutProblems(layout: ClaimLayout): string[] {
   const sorted = counts.slice().sort((a, b) => a - b);
   const unique = new Set(sorted);
   if (unique.size !== SECTION_COUNT) problems.push("unique-sizes");
+  const band = gapBandForRound(round);
   for (let i = 1; i < sorted.length; i++) {
-    if (sorted[i] - sorted[i - 1] < MIN_SIZE_GAP) problems.push("size-gap");
+    const gap = sorted[i] - sorted[i - 1];
+    if (gap < band.minGap || gap > band.maxGap) problems.push("size-gap");
   }
   if (counts[0] + counts[1] + counts[2] + counts[3] !== CELL_COUNT) problems.push("orphans");
   return problems;
@@ -300,9 +337,9 @@ function keepsRestConnected(cell: number, rest: Set<number>): boolean {
   return ok;
 }
 
-function tryGrow(rng: () => number): ClaimLayout | null {
-  if (SIZE_TUPLES.length === 0) return null;
-  const sizes = shuffle(SIZE_TUPLES[Math.floor(rng() * SIZE_TUPLES.length)], rng);
+function tryGrow(rng: () => number, round: number): ClaimLayout | null {
+  const tuples = TUPLES_BY_ROUND[round - 1] ?? TUPLES_BY_ROUND[0];
+  const sizes = shuffle(tuples[Math.floor(rng() * tuples.length)], rng);
   const order = shuffle([0, 1, 2, 3], rng);
   let region: number[] = [];
   for (let cell = 0; cell < CELL_COUNT; cell++) region.push(cell);
@@ -323,7 +360,7 @@ function tryGrow(rng: () => number): ClaimLayout | null {
   for (let i = 0; i < region.length; i++) cells[region[i]] = last;
 
   const layout = { cols: GRID_COLS, rows: GRID_ROWS, cells, sizes };
-  if (layoutProblems(layout).length > 0) return null;
+  if (layoutProblems(layout, round).length > 0) return null;
   return layout;
 }
 
@@ -355,8 +392,9 @@ function snakeOrder(horizontal: boolean, flipMajor: boolean, flipMinor: boolean)
 }
 
 /** Exact-size serpentine partition used only when random growth does not land. */
-function snakeFallback(rng: () => number, previousCanonical: string | null): ClaimLayout {
-  const sizes = shuffle(SIZE_TUPLES[Math.floor(rng() * SIZE_TUPLES.length)], rng);
+function snakeFallback(rng: () => number, previousCanonical: string | null, round: number): ClaimLayout {
+  const tuples = TUPLES_BY_ROUND[round - 1] ?? TUPLES_BY_ROUND[0];
+  const sizes = shuffle(tuples[Math.floor(rng() * tuples.length)], rng);
   const variants: Array<[boolean, boolean, boolean]> = [
     [true, false, false],
     [true, true, false],
@@ -380,7 +418,7 @@ function snakeFallback(rng: () => number, previousCanonical: string | null): Cla
       }
     }
     const layout = { cols: GRID_COLS, rows: GRID_ROWS, cells, sizes: sizes.slice() };
-    if (layoutProblems(layout).length > 0) continue;
+    if (layoutProblems(layout, round).length > 0) continue;
     fallback = layout;
     if (canonicalLayout(layout.cells) !== previousCanonical) return layout;
   }
@@ -396,14 +434,16 @@ function snakeFallback(rng: () => number, previousCanonical: string | null): Cla
 export function generateClaimLayout(
   rng: () => number = Math.random,
   previousCanonical: string | null = null,
+  round = 1,
 ): ClaimLayout {
+  const safeRound = gapBandForRound(round).round;
   for (let attempt = 0; attempt < 40; attempt++) {
-    const layout = tryGrow(rng);
+    const layout = tryGrow(rng, safeRound);
     if (!layout) continue;
     if (canonicalLayout(layout.cells) === previousCanonical) continue;
     return layout;
   }
-  return snakeFallback(rng, previousCanonical);
+  return snakeFallback(rng, previousCanonical, safeRound);
 }
 
 interface PublicPayload {
@@ -599,7 +639,7 @@ export class StakeYourClaim implements IMiniGame {
     this.forfeited.clear();
     this.roundScored = false;
     this.roundPoints = {};
-    this.layout = generateClaimLayout(Math.random, this.previousCanonical);
+    this.layout = generateClaimLayout(Math.random, this.previousCanonical, round);
     this.previousCanonical = canonicalLayout(this.layout.cells);
     this.sectionInfo = rankSections(this.layout.sizes);
     this.phase = "intro";

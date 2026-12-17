@@ -6,11 +6,11 @@ import {
   GRID_ROWS,
   INTRO_MS,
   MIN_SECTION_SIZE,
-  MIN_SIZE_GAP,
   PICK_SECONDS,
   RANK_POINTS,
   REVEAL_MS,
   ROUND_COUNT,
+  ROUND_GAP_BANDS,
   SECTION_COUNT,
   STAKE_YOUR_CLAIM,
   StakeYourClaim,
@@ -139,8 +139,10 @@ describe("Stake Your Claim layouts", () => {
 
       const sorted = counts.slice().sort((a, b) => a - b);
       assert.equal(new Set(sorted).size, SECTION_COUNT);
+      const opening = ROUND_GAP_BANDS[0];
       for (let i = 1; i < sorted.length; i++) {
-        assert.ok(sorted[i] - sorted[i - 1] >= MIN_SIZE_GAP);
+        const gap = sorted[i] - sorted[i - 1];
+        assert.ok(gap >= opening.minGap && gap <= opening.maxGap);
       }
 
       const canon = canonicalLayout(layout.cells);
@@ -160,6 +162,49 @@ describe("Stake Your Claim layouts", () => {
 
     // Shuffled ids: the biggest territory is not glued to section 0.
     assert.ok(new Set(largestIds).size > 1);
+  });
+
+  it("keeps every round inside a gap band that tightens from round 1 to round 4", () => {
+    for (let i = 1; i < ROUND_GAP_BANDS.length; i++) {
+      assert.ok(ROUND_GAP_BANDS[i].minGap < ROUND_GAP_BANDS[i - 1].minGap);
+      assert.ok(ROUND_GAP_BANDS[i].maxGap < ROUND_GAP_BANDS[i - 1].maxGap);
+    }
+
+    const widest: number[] = [];
+    for (const band of ROUND_GAP_BANDS) {
+      const rng = mulberry32(400 + band.round);
+      let previous: string | null = null;
+      let roundWidest = 0;
+      for (let n = 0; n < 24; n++) {
+        const layout = generateClaimLayout(rng, previous, band.round);
+        assert.deepEqual(layoutProblems(layout, band.round), [], `round ${band.round} layout`);
+        const sorted = layout.sizes.slice().sort((a, b) => a - b);
+        assert.equal(new Set(sorted).size, SECTION_COUNT);
+        assert.equal(sorted.reduce((sum, size) => sum + size, 0), CELL_COUNT);
+        for (const size of sorted) assert.ok(size >= MIN_SECTION_SIZE);
+        for (let id = 0; id < SECTION_COUNT; id++) {
+          assert.equal(componentCount(layout.cells, id), 1);
+        }
+        for (let i = 1; i < sorted.length; i++) {
+          const gap = sorted[i] - sorted[i - 1];
+          assert.ok(
+            gap >= band.minGap && gap <= band.maxGap,
+            `round ${band.round} gap ${gap} outside ${band.minGap}-${band.maxGap}`,
+          );
+          if (gap > roundWidest) roundWidest = gap;
+        }
+        const canon = canonicalLayout(layout.cells);
+        assert.notEqual(canon, previous);
+        previous = canon;
+      }
+      widest.push(roundWidest);
+    }
+
+    // Later rounds are a closer call: each sample's widest gap is under the previous round's.
+    // Round 4's ceiling equals round 3's floor, so that step can tie and cannot get wider.
+    assert.ok(widest[1] < widest[0]);
+    assert.ok(widest[2] < widest[1]);
+    assert.ok(widest[3] <= widest[2]);
   });
 
   it("does not repeat the same geometry back to back, even if ids are relabeled", () => {
@@ -182,6 +227,12 @@ describe("Stake Your Claim layouts", () => {
   });
 });
 
+function sortedSectionSizes(cells: readonly number[]): number[] {
+  const counts = [0, 0, 0, 0];
+  for (let i = 0; i < cells.length; i++) counts[cells[i]]++;
+  return counts.sort((a, b) => a - b);
+}
+
 describe("Stake Your Claim rounds", { concurrency: false }, () => {
   let game: StakeYourClaim;
 
@@ -192,6 +243,21 @@ describe("Stake Your Claim rounds", { concurrency: false }, () => {
 
   afterEach(() => {
     mock.timers.reset();
+  });
+
+  it("holds the scored board for 5 seconds", () => {
+    assert.equal(REVEAL_MS, 5000);
+    const state = pair();
+    game.onInit(state);
+    openPicking(state);
+    lockPicking(state);
+    assert.equal(phaseOf(state), "reveal");
+    mock.timers.tick(REVEAL_MS - 1);
+    assert.equal(phaseOf(state), "reveal");
+    assert.equal(read(state).round, 1);
+    mock.timers.tick(1);
+    assert.equal(phaseOf(state), "intro");
+    assert.equal(read(state).round, 2);
   });
 
   function hidden(payload: any): void {
@@ -450,6 +516,12 @@ describe("Stake Your Claim rounds", { concurrency: false }, () => {
       assert.equal(read(state).round, round);
       assert.equal(phaseOf(state), "intro");
       const introCells = read(state).cells as number[];
+      const sizes = sortedSectionSizes(introCells);
+      const band = ROUND_GAP_BANDS[round - 1];
+      for (let i = 1; i < sizes.length; i++) {
+        const gap = sizes[i] - sizes[i - 1];
+        assert.ok(gap >= band.minGap && gap <= band.maxGap, `live round ${round} gap ${gap}`);
+      }
       layouts.push(canonicalLayout(introCells));
       if (round > 1) assert.notEqual(layouts[round - 1], layouts[round - 2]);
       openPicking(state);
