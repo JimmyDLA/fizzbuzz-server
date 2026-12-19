@@ -1,0 +1,39 @@
+# Supabase schema
+
+Online play stores profiles, friendships, stats, matches, reports, and bans in Postgres. The first migration is `migrations/20261219000001_initial_online_schema.sql`. Row Level Security is enabled on every table in that file.
+
+`display_name` is indexed with `lower(display_name)` for friend search. Names are **not** unique, so two players can share a display name.
+
+## Push with the Supabase CLI
+
+1. Install the [Supabase CLI](https://supabase.com/docs/guides/cli).
+2. From the repo root, link the remote project (once):
+
+   ```bash
+   supabase link --project-ref <project-ref>
+   ```
+
+3. Push pending migrations:
+
+   ```bash
+   supabase db push
+   ```
+
+   The CLI applies files in `supabase/migrations/` that the remote database has not recorded yet.
+
+For a local stack, run `supabase start` and then `supabase db reset` to apply the same migrations.
+
+## Push with Supabase MCP
+
+If the Supabase MCP server is connected to the target project, apply the same SQL with the MCP migration tools (`list_migrations`, then `apply_migration`) using the contents of `migrations/20261219000001_initial_online_schema.sql`. Prefer `supabase db push` when the CLI is available so the remote migration history stays in sync with this folder.
+
+## Server environment
+
+Copy `.env.example` to `.env` and fill in:
+
+- `SUPABASE_URL`
+- `SUPABASE_ANON_KEY`
+- `SUPABASE_SERVICE_ROLE_KEY`
+- `SUPABASE_JWKS_URL`
+
+The service role key bypasses RLS and must stay on the server. Clients use the anon key plus the signed-in user's JWT.
