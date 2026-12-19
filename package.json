@@ -5,7 +5,9 @@
   "scripts": {
     "test": "node -r ts-node/register --test tests/**/*.test.ts",
     "lint": "eslint .",
-    "start": "ALLOW_DEV_TOOLS=1 NODE_ENV=development ts-node src/index.ts"
+    "build": "tsc -p tsconfig.build.json",
+    "start": "ALLOW_DEV_TOOLS=1 NODE_ENV=development ts-node src/index.ts",
+    "start:prod": "node dist/index.js"
   },
   "keywords": [],
   "author": "",
