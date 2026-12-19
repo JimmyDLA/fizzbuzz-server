@@ -68,8 +68,8 @@ describe(".env loader", () => {
   it("is started only by the server entrypoint, before env is read", async () => {
     const index = await readFile(path.join("src", "index.ts"), "utf8");
     const loadAt = index.indexOf("loadEnv()");
-    const envAt = index.indexOf("process.env.NODE_ENV");
-    const appAt = index.indexOf("createHttpApp()");
+    const envAt = index.indexOf("applyRuntimeEnv(");
+    const appAt = index.indexOf("createHttpApp(");
     assert.ok(loadAt >= 0);
     assert.ok(envAt > loadAt);
     assert.ok(appAt > loadAt);

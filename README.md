@@ -60,6 +60,16 @@ FizzBuzz is an interactive multiplayer party game where players connect to a sha
    ```
    The server will typically start on `http://localhost:2567`.
 
+### Production
+
+```bash
+npm ci
+npm run build
+NODE_ENV=production npm run start:prod
+```
+
+`PORT` (default `2567`), `NODE_ENV`, and `SHUTDOWN_GRACE_MS` (default `3000`) come from the environment. `GET /health` reports room and player counts and returns `503` once graceful shutdown starts. A container image is defined in `Dockerfile` for hosts such as Colyseus Cloud or Fly.io.
+
 ## Architecture Overview
 
 - **`src/rooms/LobbyRoom.ts`**: The core room where all players connect. Handles the wheel spinning, player readiness, mode selections, and phase transitions (chart -> wheel -> ready -> playing -> resolution).
