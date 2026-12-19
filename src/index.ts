@@ -5,6 +5,12 @@ import { LobbyRoom } from "./rooms/LobbyRoom";
 import { PracticeRoom } from "./rooms/PracticeRoom";
 import { installLobbyFullRoomError } from "./rooms/lobbyErrors";
 import { createHttpApp } from "./httpApp";
+import { loadEnv } from "./loadEnv";
+
+// Load `.env` before any other process.env read. Existing variables win, and a
+// missing file is ignored. Tests never import this entrypoint, so npm test does
+// not pick up a local `.env`.
+loadEnv();
 
 // Default to development and enable dev tools for local server runs
 if (!process.env.NODE_ENV) {
