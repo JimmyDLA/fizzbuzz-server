@@ -31,8 +31,7 @@ yarn-error.*
 *.pem
 
 # local env files
-.env
-.env*.local
+.env*
 
 # local single-player auth store (AUTH_DATA_FILE)
 /data/
