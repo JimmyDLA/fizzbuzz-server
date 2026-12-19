@@ -1,11 +1,16 @@
 import { Server } from "@colyseus/core";
 import { WebSocketTransport } from "@colyseus/ws-transport";
 import { createServer } from "http";
-import express from "express";
-import cors from "cors";
 import { LobbyRoom } from "./rooms/LobbyRoom";
 import { PracticeRoom } from "./rooms/PracticeRoom";
 import { installLobbyFullRoomError } from "./rooms/lobbyErrors";
+import { createHttpApp } from "./httpApp";
+import { loadEnv } from "./loadEnv";
+
+// Load `.env` before any other process.env read. Existing variables win, and a
+// missing file is ignored. Tests never import this entrypoint, so npm test does
+// not pick up a local `.env`.
+loadEnv();
 
 // Default to development and enable dev tools for local server runs
 if (!process.env.NODE_ENV) {
@@ -17,10 +22,7 @@ if (process.env.NODE_ENV === "development" && process.env.ALLOW_DEV_TOOLS === un
 
 installLobbyFullRoomError();
 
-const app = express();
-app.use(cors());
-app.use(express.json());
-
+const app = createHttpApp();
 const server = createServer(app);
 
 const gameServer = new Server({
