@@ -6,6 +6,7 @@ import { installLobbyFullRoomError } from "./rooms/lobbyErrors";
 import { createHttpApp } from "./httpApp";
 import { loadEnv } from "./loadEnv";
 import { applyRuntimeEnv } from "./runtimeEnv";
+import { createOnlinePresenceCache } from "./online/onlinePresence";
 import { listLocalRooms, queryLiveRoomStats } from "./roomStats";
 import { createShutdownController, registerShutdownSignals } from "./shutdown";
 
@@ -19,8 +20,10 @@ const runtime = applyRuntimeEnv(process.env);
 installLobbyFullRoomError();
 
 const shutdown = createShutdownController();
+const onlinePresence = createOnlinePresenceCache();
 const app = createHttpApp({
   getRoomStats: queryLiveRoomStats,
+  getOnlinePresence: () => onlinePresence.get(),
   isShuttingDown: () => shutdown.isShuttingDown(),
 });
 const server = createServer(app);

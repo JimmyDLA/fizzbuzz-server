@@ -10,6 +10,11 @@ import {
   readAdminApiKey,
   type DisplayNameAdminDeps,
 } from "./online/displayNameAdmin";
+import {
+  ONLINE_PRESENCE_CACHE_CONTROL,
+  type OnlinePresenceResult,
+  type OnlinePresenceSnapshot,
+} from "./online/onlinePresence";
 import type { RoomStatsProvider } from "./roomStats";
 
 export interface HealthStatus {
@@ -20,8 +25,14 @@ export interface HealthStatus {
   shuttingDown: boolean;
 }
 
+export type OnlinePresenceProvider = () =>
+  | OnlinePresenceSnapshot
+  | OnlinePresenceResult
+  | Promise<OnlinePresenceSnapshot | OnlinePresenceResult>;
+
 export interface CreateHttpAppOptions {
   getRoomStats?: RoomStatsProvider;
+  getOnlinePresence?: OnlinePresenceProvider;
   isShuttingDown?: () => boolean;
   startedAt?: number;
   now?: () => number;
@@ -31,6 +42,21 @@ export interface CreateHttpAppOptions {
 
 async function emptyRoomStats(): Promise<{ rooms: number; players: number }> {
   return { rooms: 0, players: 0 };
+}
+
+async function emptyOnlinePresence(): Promise<OnlinePresenceSnapshot> {
+  return {
+    onlinePlayers: 0,
+    waitingInLobby: 0,
+    activeRooms: 0,
+    cachedAt: new Date().toISOString(),
+  };
+}
+
+function isPresenceResult(
+  value: OnlinePresenceSnapshot | OnlinePresenceResult,
+): value is OnlinePresenceResult {
+  return "ok" in value;
 }
 
 /**
@@ -43,6 +69,7 @@ export function createHttpApp(options: CreateHttpAppOptions = {}): express.Expre
   const startedAt = options.startedAt ?? Date.now();
   const now = options.now ?? Date.now;
   const getRoomStats = options.getRoomStats ?? emptyRoomStats;
+  const getOnlinePresence = options.getOnlinePresence ?? emptyOnlinePresence;
   const isShuttingDown = options.isShuttingDown ?? (() => false);
   const env = options.env ?? process.env;
   const displayNameAdmin = options.displayNameAdmin ?? { env };
@@ -61,6 +88,31 @@ export function createHttpApp(options: CreateHttpAppOptions = {}): express.Expre
       shuttingDown,
     };
     res.status(shuttingDown ? 503 : 200).json(body);
+  });
+
+  app.get("/api/online/presence", async (_req, res) => {
+    res.setHeader("Cache-Control", ONLINE_PRESENCE_CACHE_CONTROL);
+    try {
+      const result = await getOnlinePresence();
+      if (isPresenceResult(result)) {
+        if (!result.ok) {
+          res.status(503).json({
+            error: "PRESENCE_UNAVAILABLE",
+            message: "Online presence is temporarily unavailable",
+          });
+          return;
+        }
+        res.status(200).json(result.snapshot);
+        return;
+      }
+      res.status(200).json(result);
+    } catch (error) {
+      console.error("[online-presence] failed to compute snapshot", error);
+      res.status(503).json({
+        error: "PRESENCE_UNAVAILABLE",
+        message: "Online presence is temporarily unavailable",
+      });
+    }
   });
 
   app.post("/api/display-name/validate", async (req, res) => {
