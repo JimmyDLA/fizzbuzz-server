@@ -4,6 +4,11 @@ import path from "node:path";
 import { describe, it } from "node:test";
 
 const MIGRATION_PATH = path.join("supabase", "migrations", "20261219000001_initial_online_schema.sql");
+const DISPLAY_NAME_MIGRATION_PATH = path.join(
+  "supabase",
+  "migrations",
+  "20261219000002_display_name_cooldown.sql",
+);
 const ENV_EXAMPLE_PATH = ".env.example";
 
 const TABLES = [
@@ -20,6 +25,10 @@ const CLIENT_WRITE_LOCKED_TABLES = ["stats", "matches", "match_players", "bans"]
 
 async function readMigration(): Promise<string> {
   return readFile(MIGRATION_PATH, "utf8");
+}
+
+async function readDisplayNameMigration(): Promise<string> {
+  return readFile(DISPLAY_NAME_MIGRATION_PATH, "utf8");
 }
 
 function policiesFor(sql: string, table: string): string[] {
@@ -135,6 +144,47 @@ describe("supabase online schema migration", () => {
         new RegExp(String.raw`CREATE TRIGGER ${table}_set_updated_at[\s\S]*ON public\.${table}`),
       );
     }
+  });
+});
+
+describe("supabase display name cooldown migration", () => {
+  it("exists at the versioned path", async () => {
+    const sql = await readDisplayNameMigration();
+    assert.ok(sql.length > 0);
+  });
+
+  it("adds confirmation and cooldown columns on profiles", async () => {
+    const sql = await readDisplayNameMigration();
+    assert.match(sql, /ADD COLUMN display_name_confirmed boolean NOT NULL DEFAULT false/);
+    assert.match(sql, /ADD COLUMN display_name_updated_at timestamptz/);
+  });
+
+  it("requires confirmed names to be 3–16 characters without breaking unconfirmed rows", async () => {
+    const sql = await readDisplayNameMigration();
+    assert.match(sql, /DROP CONSTRAINT profiles_display_name_length/);
+    assert.match(sql, /display_name_confirmed[\s\S]*char_length\(display_name\) BETWEEN 3 AND 16/);
+    assert.match(sql, /NOT display_name_confirmed[\s\S]*char_length\(btrim\(display_name\)\) BETWEEN 1 AND 32/);
+  });
+
+  it("enforces the 7-day rename cooldown with a trigger", async () => {
+    const sql = await readDisplayNameMigration();
+    assert.match(sql, /CREATE OR REPLACE FUNCTION public\.enforce_profile_display_name\(\)/);
+    assert.match(sql, /interval '7 days'/);
+    assert.match(
+      sql,
+      /CREATE TRIGGER profiles_enforce_display_name[\s\S]*ON public\.profiles/,
+    );
+    assert.match(sql, /\(SELECT auth\.uid\(\)\)/);
+  });
+
+  it("does not drop profiles RLS or the owner update policy", async () => {
+    const sql = await readDisplayNameMigration();
+    assert.doesNotMatch(sql, /DISABLE ROW LEVEL SECURITY/);
+    assert.doesNotMatch(sql, /DROP POLICY/);
+    const initial = await readMigration();
+    assert.match(initial, /CREATE POLICY profiles_update_own/);
+    assert.match(initial, /FOR UPDATE/);
+    assert.match(initial, /GRANT SELECT, INSERT, UPDATE ON TABLE public\.profiles TO authenticated;/);
   });
 });
 

@@ -1,5 +1,6 @@
 import cors from "cors";
 import express from "express";
+import { validateDisplayName } from "./online/displayName";
 import type { RoomStatsProvider } from "./roomStats";
 
 export interface HealthStatus {
@@ -47,6 +48,33 @@ export function createHttpApp(options: CreateHttpAppOptions = {}): express.Expre
       shuttingDown,
     };
     res.status(shuttingDown ? 503 : 200).json(body);
+  });
+
+  app.post("/api/display-name/validate", async (req, res) => {
+    const body = req.body as { displayName?: unknown; existingRoomNames?: unknown } | undefined;
+    const existingRoomNames = Array.isArray(body?.existingRoomNames)
+      ? body.existingRoomNames.filter((entry): entry is string => typeof entry === "string")
+      : undefined;
+
+    if (body?.existingRoomNames !== undefined && !Array.isArray(body.existingRoomNames)) {
+      res.status(400).json({
+        valid: false,
+        message: "existingRoomNames must be an array of strings",
+      });
+      return;
+    }
+
+    const result = await validateDisplayName(body?.displayName, { existingRoomNames });
+    if (result.valid) {
+      res.status(200).json({ valid: true, normalizedName: result.normalizedName });
+      return;
+    }
+    res.status(200).json({
+      valid: false,
+      normalizedName: result.normalizedName,
+      code: result.code,
+      message: result.message,
+    });
   });
 
   return app;

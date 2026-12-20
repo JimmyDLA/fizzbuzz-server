@@ -4,6 +4,8 @@ Online play stores profiles, friendships, stats, matches, reports, and bans in P
 
 `display_name` is indexed with `lower(display_name)` for friend search. Names are **not** unique, so two players can share a display name.
 
+`migrations/20261219000002_display_name_cooldown.sql` adds `display_name_confirmed` and `display_name_updated_at`. Unconfirmed signup names stay 1–32 characters. After onboarding, a confirmed name must be 3–16 characters, and a later rename waits 7 days.
+
 ## Push with the Supabase CLI
 
 1. Install the [Supabase CLI](https://supabase.com/docs/guides/cli).
