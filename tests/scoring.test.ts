@@ -1641,7 +1641,12 @@ describe("Cyclone", () => {
 
 describe("Balloon Inflate", () => {
   function pumps(game: BalloonInflate, state: LobbyState, id: string, times: number): void {
-    repeat(times, () => game.onMessage(client(id), { action: "pump" }, state));
+    withClock((advance) => {
+      repeat(times, () => {
+        game.onMessage(client(id), { action: "pump" }, state);
+        advance(80);
+      });
+    });
   }
 
   it("timeout: the biggest balloon wins and a tie is shared", () => {
@@ -2126,7 +2131,26 @@ describe("Screen Painting", () => {
       ],
     });
     const game = new ScreenPainting();
-    game.onMessage(client("b"), { action: "finished" }, state);
+    withClock((advance) => {
+      game.onInit(state);
+      const paint = (id: string, coverage: number) => {
+        game.onMessage(client(id), { action: "progress", coverage }, state);
+      };
+      advance(200);
+      paint("a", 30);
+      paint("b", 30);
+      paint("c", 10);
+      advance(200);
+      paint("a", 60);
+      paint("b", 60);
+      advance(200);
+      paint("a", 90);
+      paint("b", 90);
+      advance(200);
+      paint("b", 100);
+      advance(300);
+      game.onMessage(client("b"), { action: "finished" }, state);
+    });
     finish(game, state, {
       scores: { a: score(0, 1), b: score(3), c: score(0, 1) },
       winners: ["b"],
@@ -2200,8 +2224,16 @@ describe("Perfection", () => {
     });
     const game = new Perfection();
     game.onInit(state);
-    repeat(3, () => game.onMessage(client("b"), { action: "place" }, state));
-    repeat(16, () => game.onMessage(client("a"), { action: "place" }, state));
+    withClock((advance) => {
+      repeat(3, () => {
+        game.onMessage(client("b"), { action: "place" }, state);
+        advance(120);
+      });
+      repeat(16, () => {
+        game.onMessage(client("a"), { action: "place" }, state);
+        advance(120);
+      });
+    });
     finish(game, state, {
       scores: { a: score(3), b: score(0, 1) },
       winners: ["a"],

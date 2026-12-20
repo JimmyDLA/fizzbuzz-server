@@ -92,7 +92,6 @@ export class Trivia implements IMiniGame {
     const gameData = {
       question: q.question.text,
       options: this.shuffle([...q.incorrectAnswers, q.correctAnswer]),
-      correctAnswer: q.correctAnswer,
       index: this.currentQuestionIndex,
       total: this.currentBatch.length,
       answeredCorrectly: false,

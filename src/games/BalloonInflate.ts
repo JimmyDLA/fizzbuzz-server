@@ -1,6 +1,10 @@
 import { Client } from "@colyseus/core";
 import { GameResult, IMiniGame } from "./IMiniGame";
 import { LobbyState } from "../rooms/schema/LobbyState";
+import { isFiniteNumber } from "../security/numbers";
+import { SlidingWindowCounter } from "../security/slidingWindow";
+import { TAP_WINDOW_MS, readSecurityConfig } from "../security/securityConfig";
+import { TapRateLimiter } from "../security/tapRate";
 
 const TARGET_SIZE = 100;
 const PUMP_AMOUNT = 4;
@@ -10,11 +14,18 @@ export class BalloonInflate implements IMiniGame {
   private balloonSizes: Map<string, number> = new Map();
   private winnerId: string | null = null;
   private isEnded = false;
+  private tapRate = new TapRateLimiter();
+  private pumpRate = new SlidingWindowCounter(
+    TAP_WINDOW_MS,
+    readSecurityConfig().maxPumpsPerSecond,
+  );
 
   onInit(state: LobbyState): void {
     this.balloonSizes.clear();
     this.winnerId = null;
     this.isEnded = false;
+    this.tapRate.reset();
+    this.pumpRate.clear();
 
     state.selectedPlayers.forEach(id => {
       this.balloonSizes.set(id, 0);
@@ -28,6 +39,12 @@ export class BalloonInflate implements IMiniGame {
 
   onMessage(client: Client, message: any, state: LobbyState): void {
     if (this.isEnded) return;
+    if (!message || typeof message !== "object") return;
+    if (message.action !== "pump") return;
+    if (!state.selectedPlayers.includes(client.sessionId)) return;
+    if (!isPlausiblePumpPayload(message)) return;
+    if (!this.tapRate.allow(client.sessionId)) return;
+    if (!this.pumpRate.tryHit(client.sessionId)) return;
 
     if (message.action === "pump") {
       let currentSize = this.balloonSizes.get(client.sessionId) || 0;
@@ -78,6 +95,8 @@ export class BalloonInflate implements IMiniGame {
 
   onPlayerDisconnect(sessionId: string, state: LobbyState): void {
     this.balloonSizes.delete(sessionId);
+    this.tapRate.forget(sessionId);
+    this.pumpRate.forget(sessionId);
     if (this.winnerId === sessionId) {
       this.winnerId = null;
       this.isEnded = false;
@@ -237,4 +256,17 @@ export class BalloonInflate implements IMiniGame {
       actionScores,
     };
   }
+}
+
+function isPlausiblePumpPayload(message: { size?: unknown; pressure?: unknown; timestamp?: unknown }): boolean {
+  if (message.size !== undefined && (!isFiniteNumber(message.size) || message.size < 0 || message.size > TARGET_SIZE)) {
+    return false;
+  }
+  if (message.pressure !== undefined && (!isFiniteNumber(message.pressure) || message.pressure < 0 || message.pressure > 1_000)) {
+    return false;
+  }
+  if (message.timestamp !== undefined && (!isFiniteNumber(message.timestamp) || message.timestamp < 0)) {
+    return false;
+  }
+  return true;
 }

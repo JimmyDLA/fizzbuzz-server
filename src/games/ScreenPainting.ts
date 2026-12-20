@@ -1,34 +1,54 @@
 import { Client } from "@colyseus/core";
 import { GameResult, IMiniGame } from "./IMiniGame";
 import { LobbyState } from "../rooms/schema/LobbyState";
+import { isFiniteNumber } from "../security/numbers";
+import {
+  SCREEN_PAINT_FINISH_COVERAGE,
+  SCREEN_PAINT_MAX_COVERAGE_PER_SEC,
+  SCREEN_PAINT_MAX_JUMP,
+  SCREEN_PAINT_MIN_FINISH_MS,
+} from "../security/securityConfig";
+
+interface PaintProgress {
+  coverage: number;
+  updatedAt: number;
+}
 
 export class ScreenPainting implements IMiniGame {
   private winnerId: string | null = null;
+  private startedAt = 0;
+  private progress = new Map<string, PaintProgress>();
 
   onInit(state: LobbyState): void {
     this.winnerId = null;
+    this.startedAt = Date.now();
+    this.progress.clear();
     let colorIndex = 0;
     state.selectedPlayers.forEach(id => {
       const p = state.players.get(id);
       if (p) {
         p.gameScore = 0;
         p.gameData = JSON.stringify({ finished: false, colorIndex: colorIndex % 7 });
+        this.progress.set(id, { coverage: 0, updatedAt: this.startedAt });
         colorIndex++;
       }
     });
   }
 
   onMessage(client: Client, message: any, state: LobbyState): void {
+    if (!message || typeof message !== "object") return;
     if (!state.selectedPlayers.includes(client.sessionId)) return;
 
     if (message.action === "progress") {
       const p = state.players.get(client.sessionId);
-      if (p && !this.winnerId) {
-        p.gameScore = Math.min(100, Math.max(0, message.coverage || 0));
-      }
+      if (!p || this.winnerId) return;
+      const coverage = this.acceptCoverage(client.sessionId, message.coverage);
+      if (coverage === null) return;
+      p.gameScore = coverage;
     }
 
     if (message.action === "finished" && !this.winnerId) {
+      if (!this.canFinish(client.sessionId)) return;
       this.winnerId = client.sessionId;
 
       // Update all selected players' game data to mark game as finished and specify the winner
@@ -43,7 +63,7 @@ export class ScreenPainting implements IMiniGame {
       });
 
       // End game immediately
-      state.timer = 1; 
+      state.timer = 1;
     }
   }
 
@@ -52,6 +72,7 @@ export class ScreenPainting implements IMiniGame {
   }
 
   onPlayerDisconnect(sessionId: string, state: LobbyState): void {
+    this.progress.delete(sessionId);
     if (this.winnerId === sessionId) {
       this.winnerId = null;
     }
@@ -142,5 +163,27 @@ export class ScreenPainting implements IMiniGame {
       tiedIds,
       actionScores,
     };
+  }
+
+  private acceptCoverage(sessionId: string, raw: unknown): number | null {
+    if (!isFiniteNumber(raw) || raw < 0 || raw > 100) return null;
+    const now = Date.now();
+    const previous = this.progress.get(sessionId) ?? { coverage: 0, updatedAt: this.startedAt || now };
+    if (raw + 0.001 < previous.coverage) {
+      // Coverage is paint on the canvas. A drop is ignored rather than trusted.
+      return previous.coverage;
+    }
+    const elapsedMs = Math.max(0, now - previous.updatedAt);
+    const maxGain = SCREEN_PAINT_MAX_JUMP + (elapsedMs / 1000) * SCREEN_PAINT_MAX_COVERAGE_PER_SEC;
+    if (raw - previous.coverage > maxGain) return null;
+    this.progress.set(sessionId, { coverage: raw, updatedAt: now });
+    return raw;
+  }
+
+  private canFinish(sessionId: string): boolean {
+    if (this.startedAt <= 0) return false;
+    if (Date.now() - this.startedAt < SCREEN_PAINT_MIN_FINISH_MS) return false;
+    const recorded = this.progress.get(sessionId);
+    return !!recorded && recorded.coverage >= SCREEN_PAINT_FINISH_COVERAGE;
   }
 }

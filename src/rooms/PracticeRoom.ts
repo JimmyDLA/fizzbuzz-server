@@ -12,15 +12,34 @@ import { BalloonInflate } from "../games/BalloonInflate";
 import { SimonSays } from "../games/SimonSays";
 import { Scrabble } from "../games/Scrabble";
 import { StakeYourClaim } from "../games/StakeYourClaim";
+import { ScreenPainting } from "../games/ScreenPainting";
+import { Perfection } from "../games/Perfection";
+import {
+  ConnectionMessageRateLimiter,
+  wrapOnMessageWithRateLimit,
+} from "../security/messageRateLimit";
+import { throttleJoinFromAuth } from "../security/joinThrottle";
 
 export class PracticeRoom extends Room {
   state!: LobbyState;
   maxClients = 1;
   gameLoopInterval: any;
   activeGame: IMiniGame | null = null;
+  private messageRateLimiter = new ConnectionMessageRateLimiter();
+
+  onAuth(_client: Client, options: any, context: any): boolean {
+    throttleJoinFromAuth({
+      context,
+      partyName: typeof options?.name === "string" ? options.name : undefined,
+    });
+    return true;
+  }
 
   onCreate(options: any) {
     this.setState(new LobbyState());
+    wrapOnMessageWithRateLimit(this, {
+      allow: (client, messageType) => this.messageRateLimiter.allow(client, messageType),
+    });
     
     // Set game parameters explicitly
     this.state.phase = "playing";
@@ -53,11 +72,13 @@ export class PracticeRoom extends Room {
   }
 
   onLeave(client: Client, code?: number) {
+    this.messageRateLimiter.forget(client.sessionId);
     this.state.players.delete(client.sessionId);
     this.disconnect();
   }
 
   onDispose() {
+    this.messageRateLimiter.clear();
     if (this.gameLoopInterval) clearInterval(this.gameLoopInterval);
   }
 
@@ -73,6 +94,8 @@ export class PracticeRoom extends Room {
       case "Balloon Inflate": this.activeGame = new BalloonInflate(); break;
       case "Simon Says": this.activeGame = new SimonSays(); break;
       case "Scrabble": this.activeGame = new Scrabble(); break;
+      case "Screen Painting": this.activeGame = new ScreenPainting(); break;
+      case "Perfection": this.activeGame = new Perfection(); break;
       case "Stake Your Claim": this.activeGame = new StakeYourClaim(); break;
       default: this.activeGame = new TappingRace(); break;
     }
