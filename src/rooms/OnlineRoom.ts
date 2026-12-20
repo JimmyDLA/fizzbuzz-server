@@ -44,6 +44,12 @@ import {
   countdownCancelNotReadyReason,
   onlineStartCountdownMs,
 } from "../online/onlineConstants";
+import {
+  enqueueOnlineMatchResult,
+  type OnlineMatchPlayerResult,
+  type OnlineMatchResult,
+} from "../online/matchResults";
+import { buildStandings } from "./matchLength";
 
 /** Random online matches always run 10 rounds. */
 export const ONLINE_TOTAL_ROUNDS = DEFAULT_TOTAL_ROUNDS;
@@ -108,6 +114,14 @@ export class OnlineRoom extends LobbyRoom {
   private afkAutoReadyStrikes = new Map<string, number>();
   /** Fair-turn sit-out history keyed by verified userId. */
   private fairTurnRecords = new Map<string, FairTurnRecord>();
+  /** UUID for the match currently in progress. Empty in the waiting lobby. */
+  private matchId = "";
+  /** ISO timestamp when the current match left the waiting lobby. */
+  private matchStartedAt = "";
+  /** Everyone who started this match, including players who later left. */
+  private matchRoster = new Map<string, OnlineMatchRosterEntry>();
+  /** Match ids already handed to the recorder, so a second podium cannot double-send. */
+  private recordedMatchIds = new Set<string>();
 
   protected get minConnectedPlayers(): number {
     return MIN_ONLINE_CONNECTED_PLAYERS;
@@ -184,6 +198,12 @@ export class OnlineRoom extends LobbyRoom {
     const leaveCode = code === ONLINE_IDLE_KICK_CODE || code === ONLINE_AFK_KICK_CODE
       ? CloseCode.CONSENTED
       : code;
+    // Consented leaves delete the seat only after onSeatConnectionChanged.
+    // An early end can fill the podium in that gap, so mark leftEarly first.
+    if (leaveCode === CloseCode.CONSENTED) {
+      const leaving = this.state?.players.get(client.sessionId);
+      if (leaving) this.markPlayerLeftEarly(leaving);
+    }
     try {
       await super.onLeave(client, leaveCode);
     } finally {
@@ -264,6 +284,7 @@ export class OnlineRoom extends LobbyRoom {
     this.pauseAllReadyDeadlines();
     if (this.state) this.state.startsAt = 0;
     this.matchLocked = true;
+    this.beginOnlineMatchTracking();
     this.persistLock();
     this.syncInMatchReadyGate();
   }
@@ -273,10 +294,36 @@ export class OnlineRoom extends LobbyRoom {
     this.clearReadyGateTimer();
     this.afkAutoReadyStrikes.clear();
     this.fairTurnRecords.clear();
+    this.clearOnlineMatchTracking();
     if (this.state) this.state.startsAt = 0;
     this.matchLocked = false;
     this.persistUnlock();
     this.resetNonReadyDeadlines();
+  }
+
+  protected onPlayerRemoved(_sessionId: string, player: Player): void {
+    this.markPlayerLeftEarly(player);
+  }
+
+  private markPlayerLeftEarly(player: Player): void {
+    if (!this.matchLocked || this.matchIsOver) return;
+    const userId = player.userId?.trim();
+    if (!userId) return;
+    const entry = this.matchRoster.get(userId);
+    if (!entry) return;
+    entry.leftEarly = true;
+    entry.score = player.score;
+    entry.name = player.name;
+  }
+
+  startResolutionPhase() {
+    super.startResolutionPhase();
+    this.recordOnlineRoundWins();
+  }
+
+  protected endMatch(): void {
+    super.endMatch();
+    this.saveOnlineMatchResult();
   }
 
   protected keepMatchLock(): void {
@@ -344,6 +391,118 @@ export class OnlineRoom extends LobbyRoom {
   protected onSeatConnectionChanged(): void {
     this.evaluateEarlyMatchEnd();
     this.syncInMatchReadyGate();
+  }
+
+  private beginOnlineMatchTracking(): void {
+    this.matchId = crypto.randomUUID();
+    this.matchStartedAt = new Date().toISOString();
+    this.matchRoster.clear();
+    if (!this.state) return;
+    this.state.players.forEach((player) => {
+      const userId = player.userId?.trim();
+      if (!userId) return;
+      this.matchRoster.set(userId, {
+        userId,
+        name: player.name,
+        score: player.score,
+        roundsWon: 0,
+        leftEarly: false,
+      });
+    });
+  }
+
+  private clearOnlineMatchTracking(): void {
+    this.matchId = "";
+    this.matchStartedAt = "";
+    this.matchRoster.clear();
+  }
+
+  private recordOnlineRoundWins(): void {
+    if (!this.state || !this.matchId) return;
+    this.state.players.forEach((player) => {
+      const userId = player.userId?.trim();
+      if (!userId) return;
+      const entry = this.matchRoster.get(userId);
+      if (entry) entry.score = player.score;
+    });
+    const winners = new Set(this.state.lastWinners.toArray());
+    for (const sessionId of winners) {
+      const player = this.state.players.get(sessionId);
+      const userId = player?.userId?.trim();
+      if (!userId) continue;
+      const entry = this.matchRoster.get(userId);
+      if (entry && !entry.leftEarly) entry.roundsWon += 1;
+    }
+  }
+
+  private saveOnlineMatchResult(): void {
+    if (!this.state || !this.matchId) return;
+    if (this.recordedMatchIds.has(this.matchId)) return;
+    const payload = this.buildOnlineMatchResult();
+    if (!payload) return;
+    this.recordedMatchIds.add(this.matchId);
+    enqueueOnlineMatchResult(payload);
+  }
+
+  private buildOnlineMatchResult(): OnlineMatchResult | null {
+    if (!this.state || !this.matchId) return null;
+
+    this.state.players.forEach((player) => {
+      const userId = player.userId?.trim();
+      if (!userId) return;
+      const entry = this.matchRoster.get(userId) ?? {
+        userId,
+        name: player.name,
+        score: player.score,
+        roundsWon: 0,
+        leftEarly: false,
+      };
+      entry.name = player.name;
+      entry.score = player.score;
+      this.matchRoster.set(userId, entry);
+    });
+
+    const remaining = [...this.matchRoster.values()].filter((entry) => !entry.leftEarly);
+    const leavers = [...this.matchRoster.values()].filter((entry) => entry.leftEarly);
+    const remainingPlaces = new Map<string, number>();
+    for (const row of buildStandings(remaining.map((entry) => ({
+      id: entry.userId,
+      name: entry.name,
+      score: entry.score,
+    })))) {
+      remainingPlaces.set(row.sessionId, row.place);
+    }
+    const leaverPlaces = new Map<string, number>();
+    const leaverOffset = remaining.length;
+    for (const row of buildStandings(leavers.map((entry) => ({
+      id: entry.userId,
+      name: entry.name,
+      score: entry.score,
+    })))) {
+      leaverPlaces.set(row.sessionId, leaverOffset + row.place);
+    }
+
+    const players: OnlineMatchPlayerResult[] = [...this.matchRoster.values()].map((entry) => ({
+      userId: entry.userId,
+      placement: entry.leftEarly
+        ? (leaverPlaces.get(entry.userId) ?? leaverOffset + 1)
+        : (remainingPlaces.get(entry.userId) ?? remaining.length),
+      score: entry.score,
+      roundsWon: entry.roundsWon,
+      leftEarly: entry.leftEarly,
+    }));
+
+    if (players.length === 0) return null;
+
+    return {
+      matchId: this.matchId,
+      roomId: this.roomId,
+      startedAt: this.matchStartedAt || new Date().toISOString(),
+      endedAt: new Date().toISOString(),
+      roundsPlayed: this.state.roundCount,
+      endedEarly: this.state.endedEarly === true,
+      players,
+    };
   }
 
   private rejectIfRequeueCooldown(userId: string): void {
@@ -735,6 +894,14 @@ export class OnlineRoom extends LobbyRoom {
       // Ignore disconnect errors. onLeave still recomputes the match.
     }
   }
+}
+
+interface OnlineMatchRosterEntry {
+  userId: string;
+  name: string;
+  score: number;
+  roundsWon: number;
+  leftEarly: boolean;
 }
 
 function readOnlineAuth(client: Client): OnlineJoinAuth | undefined {

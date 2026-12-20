@@ -9,6 +9,11 @@ const DISPLAY_NAME_MIGRATION_PATH = path.join(
   "migrations",
   "20261219000002_display_name_cooldown.sql",
 );
+const MATCH_RESULT_MIGRATION_PATH = path.join(
+  "supabase",
+  "migrations",
+  "20261219000003_record_online_match_result.sql",
+);
 const ENV_EXAMPLE_PATH = ".env.example";
 
 const TABLES = [
@@ -29,6 +34,10 @@ async function readMigration(): Promise<string> {
 
 async function readDisplayNameMigration(): Promise<string> {
   return readFile(DISPLAY_NAME_MIGRATION_PATH, "utf8");
+}
+
+async function readMatchResultMigration(): Promise<string> {
+  return readFile(MATCH_RESULT_MIGRATION_PATH, "utf8");
 }
 
 function policiesFor(sql: string, table: string): string[] {
@@ -185,6 +194,63 @@ describe("supabase display name cooldown migration", () => {
     assert.match(initial, /CREATE POLICY profiles_update_own/);
     assert.match(initial, /FOR UPDATE/);
     assert.match(initial, /GRANT SELECT, INSERT, UPDATE ON TABLE public\.profiles TO authenticated;/);
+  });
+});
+
+describe("supabase online match result migration", () => {
+  it("exists at the versioned path", async () => {
+    const sql = await readMatchResultMigration();
+    assert.ok(sql.length > 0);
+  });
+
+  it("adds ended_early and rounds_won columns if they are missing", async () => {
+    const sql = await readMatchResultMigration();
+    assert.match(sql, /ALTER TABLE public\.matches[\s\S]*ADD COLUMN IF NOT EXISTS ended_early boolean NOT NULL DEFAULT false/);
+    assert.match(sql, /ALTER TABLE public\.match_players[\s\S]*ADD COLUMN IF NOT EXISTS rounds_won integer NOT NULL DEFAULT 0/);
+    assert.match(sql, /ALTER TABLE public\.stats[\s\S]*ADD COLUMN IF NOT EXISTS rounds_won integer NOT NULL DEFAULT 0/);
+    const initial = await readMigration();
+    assert.match(initial, /left_early boolean NOT NULL DEFAULT false/);
+  });
+
+  it("creates an idempotent security-definer RPC keyed by match id", async () => {
+    const sql = await readMatchResultMigration();
+    assert.match(sql, /CREATE OR REPLACE FUNCTION public\.record_online_match_result\(/);
+    assert.match(sql, /p_match_id uuid/);
+    assert.match(sql, /p_room_id text/);
+    assert.match(sql, /p_started_at timestamptz/);
+    assert.match(sql, /p_ended_at timestamptz/);
+    assert.match(sql, /p_rounds_played int/);
+    assert.match(sql, /p_ended_early boolean/);
+    assert.match(sql, /p_players jsonb/);
+    assert.match(sql, /SECURITY DEFINER/);
+    assert.match(sql, /ON CONFLICT \(id\) DO NOTHING/);
+    assert.match(sql, /INSERT INTO public\.matches/);
+    assert.match(sql, /INSERT INTO public\.match_players/);
+    assert.match(sql, /INSERT INTO public\.stats/);
+    assert.match(sql, /games_played = public\.stats\.games_played \+ 1/);
+    assert.match(sql, /WHEN NOT COALESCE\(p_ended_early, false\)/);
+    assert.match(sql, /player_placement = 1/);
+    assert.match(sql, /NOT player_left_early/);
+  });
+
+  it("restricts RPC execute to service_role", async () => {
+    const sql = await readMatchResultMigration();
+    assert.match(
+      sql,
+      /REVOKE ALL ON FUNCTION public\.record_online_match_result\(uuid, text, timestamptz, timestamptz, int, boolean, jsonb\) FROM PUBLIC;/,
+    );
+    assert.match(
+      sql,
+      /REVOKE ALL ON FUNCTION public\.record_online_match_result\(uuid, text, timestamptz, timestamptz, int, boolean, jsonb\) FROM anon;/,
+    );
+    assert.match(
+      sql,
+      /REVOKE ALL ON FUNCTION public\.record_online_match_result\(uuid, text, timestamptz, timestamptz, int, boolean, jsonb\) FROM authenticated;/,
+    );
+    assert.match(
+      sql,
+      /GRANT EXECUTE ON FUNCTION public\.record_online_match_result\(uuid, text, timestamptz, timestamptz, int, boolean, jsonb\) TO service_role;/,
+    );
   });
 });
 

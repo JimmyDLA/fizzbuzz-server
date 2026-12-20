@@ -6,6 +6,8 @@ Online play stores profiles, friendships, stats, matches, reports, and bans in P
 
 `migrations/20261219000002_display_name_cooldown.sql` adds `display_name_confirmed` and `display_name_updated_at`. Unconfirmed signup names stay 1–32 characters. After onboarding, a confirmed name must be 3–16 characters, and a later rename waits 7 days.
 
+`migrations/20261219000003_record_online_match_result.sql` adds `matches.ended_early`, `match_players.rounds_won`, and `stats.rounds_won`, then creates `record_online_match_result`. The Colyseus server calls that RPC with the service role key after an online podium is sent. Execute is revoked from `public`, `anon`, and `authenticated`.
+
 ## Push with the Supabase CLI
 
 1. Install the [Supabase CLI](https://supabase.com/docs/guides/cli).
