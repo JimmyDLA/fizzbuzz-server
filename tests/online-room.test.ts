@@ -16,6 +16,7 @@ import { MAX_ROOM_PLAYERS, MIN_CONNECTED_PLAYERS } from "../src/rooms/connectedP
 import { isCanonicalRoomCode } from "../src/rooms/roomCodes";
 import { RETURN_TO_LOBBY_MESSAGE, SET_ROUNDS_MESSAGE } from "../src/rooms/matchLength";
 import {
+  DISPLAY_NAME_NOT_ALLOWED_JOIN_MESSAGE,
   ONLINE_AUTH_SIGN_IN_MESSAGE,
   OnlineAuthError,
   OnlineAuthErrorCode,
@@ -202,6 +203,27 @@ describe("online room rules", () => {
         assert.ok(error instanceof Error);
         assert.match(error.message, /AUTH_REQUIRED/);
         assert.match(error.message, new RegExp(ONLINE_AUTH_SIGN_IN_MESSAGE));
+        return true;
+      },
+    );
+  });
+
+  it("rejects onAuth when the saved display name fails moderation", async () => {
+    const room = bootOnlineRoom();
+    setOnlineJoinAuthForTests(async () => {
+      throw new OnlineAuthError(
+        OnlineAuthErrorCode.DISPLAY_NAME_NOT_ALLOWED,
+        DISPLAY_NAME_NOT_ALLOWED_JOIN_MESSAGE,
+        403,
+      );
+    });
+    await assert.rejects(
+      () => room.onAuth(fakeClient("named"), {}, { headers: new Headers() }),
+      (error: unknown) => {
+        assert.ok(error instanceof Error);
+        assert.match(error.message, /DISPLAY_NAME_NOT_ALLOWED/);
+        assert.match(error.message, /pick a new display name/);
+        assert.equal(error.message.toLowerCase().includes("fuck"), false);
         return true;
       },
     );
