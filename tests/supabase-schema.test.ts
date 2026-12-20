@@ -150,15 +150,29 @@ describe(".env.example supabase keys", () => {
       assert.match(example, new RegExp(String.raw`^${key}=$`, "m"));
     }
     for (const key of [
+      "PORT",
+      "NODE_ENV",
+      "SHUTDOWN_GRACE_MS",
+    ]) {
+      assert.match(example, new RegExp(String.raw`^${key}=`, "m"));
+    }
+    for (const key of [
       "AUTH_TOKEN_SECRET",
       "AUTH_DATA_FILE",
       "GOOGLE_CLIENT_IDS",
       "APPLE_CLIENT_IDS",
       "AUTH_RESET_URL_BASE",
       "AUTH_EMAIL_FROM",
+      "AUTH_EMAIL_WEBHOOK_URL",
+      "AUTH_EMAIL_WEBHOOK_SECRET",
       "SMTP_HOST",
+      "SMTP_PORT",
+      "SMTP_SECURE",
+      "SMTP_USER",
+      "SMTP_PASS",
+      "SMTP_FROM",
     ]) {
-      assert.match(example, new RegExp(String.raw`^${key}=`, "m"));
+      assert.doesNotMatch(example, new RegExp(String.raw`^${key}=`, "m"));
     }
   });
 });

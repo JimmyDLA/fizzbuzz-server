@@ -87,6 +87,19 @@ describe("GET /health", () => {
     });
   });
 
+  it("does not serve the removed self-hosted /auth routes", async () => {
+    await withServer(createHttpApp(), async (base) => {
+      const login = await fetch(`${base}/auth/login`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email: "user@example.com", password: "password123" }),
+      });
+      assert.equal(login.status, 404);
+      const me = await fetch(`${base}/auth/me`);
+      assert.equal(me.status, 404);
+    });
+  });
+
   it("aggregates room listings into room and player counts", () => {
     assert.deepEqual(aggregateRoomStats([]), { rooms: 0, players: 0 });
     assert.deepEqual(
