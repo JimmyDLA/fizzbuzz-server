@@ -1336,7 +1336,15 @@ export class LobbyRoom extends Room {
     }
   }
 
+  /**
+   * Called just before a seat is deleted. Online rooms mark `leftEarly` here
+   * so a consented leave, AFK kick, or expired reconnect grace is recorded.
+   */
+  protected onPlayerRemoved(_sessionId: string, _player: Player): void {}
+
   private removePlayer(sessionId: string) {
+    const leaving = this.state.players.get(sessionId);
+    if (leaving) this.onPlayerRemoved(sessionId, leaving);
     this.joinOrder.delete(sessionId);
     this.clearPendingDiscardTimer(sessionId);
     this.cardAcquiredAt.delete(sessionId);
