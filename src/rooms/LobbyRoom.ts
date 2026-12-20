@@ -46,6 +46,11 @@ import {
 } from "./matchLength";
 import { specialtyCardDropPool, specialtyCardRarity } from "./specialtyCards";
 import type { OnlineJoinAuth } from "../online/onlineAuth";
+import { throttleJoinFromAuth } from "../security/joinThrottle";
+import {
+  ConnectionMessageRateLimiter,
+  wrapOnMessageWithRateLimit,
+} from "../security/messageRateLimit";
 
 const GAME_TYPES = ["1v1", "2v2", "BR"];
 const CATEGORIES = ["Tapping Race", "Math Problem", "Hot Potato", "Lumber Cut", "Trivia", "Rock Paper Scissors", "Cyclone", "Balloon Inflate", "Simon Says", "Scrabble", "Screen Painting", "Perfection", "Stake Your Claim"];
@@ -137,6 +142,13 @@ export class LobbyRoom extends Room {
   private shieldHoldTimer: ReturnType<typeof setTimeout> | null = null;
   /** Code held until the room is disposed, including the gap before the matchmaker lists it. */
   private claimedRoomCode: string | null = null;
+  /** Per-connection token bucket. Created in onCreate before handlers register. */
+  private messageRateLimiter = new ConnectionMessageRateLimiter();
+
+  /** Test hook so a suite can install a tighter bucket without touching process env. */
+  replaceMessageRateLimiterForTests(limiter: ConnectionMessageRateLimiter): void {
+    this.messageRateLimiter = limiter;
+  }
 
   /** Party lobbies need 2 connected players. Online rooms override this to 3. */
   protected get minConnectedPlayers(): number {
@@ -203,6 +215,11 @@ export class LobbyRoom extends Room {
       return true;
     }
 
+    throttleJoinFromAuth({
+      context: request,
+      partyName: typeof options?.name === "string" ? options.name : undefined,
+    });
+
     const requestedName = options?.name?.trim();
     if (!requestedName) {
       throw new ServerError(400, "Name is required");
@@ -225,6 +242,9 @@ export class LobbyRoom extends Room {
   async onCreate(options: any) {
     // Claim before any await so state exists for callers that do not await onCreate.
     this.initializeRoomIdentity();
+    wrapOnMessageWithRateLimit(this, {
+      allow: (client, messageType) => this.messageRateLimiter.allow(client, messageType),
+    });
 
     this.onMessage("ready", (client, message) => {
       if (this.matchOver) return;
@@ -867,6 +887,7 @@ export class LobbyRoom extends Room {
     }
     this.stopPendingDiscardTimers();
     this.clearShieldHolds();
+    this.messageRateLimiter.clear();
     // A hang (RPS sudden death with no picks) never reaches a result. Dispose
     // is an abort: give every stake back before the room goes away. A pot that
     // already settled stays where it was paid. A create that failed before
@@ -1003,6 +1024,7 @@ export class LobbyRoom extends Room {
   }
 
   async onLeave(client: Client, code?: number) {
+    this.messageRateLimiter.forget(client.sessionId);
     if (this.matchOver) {
       // Game over keeps the seat until return_to_lobby, but the socket is gone.
       // A grace window is not started. The transition drops the seat.

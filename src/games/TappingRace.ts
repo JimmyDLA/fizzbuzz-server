@@ -1,9 +1,13 @@
 import { Client } from "@colyseus/core";
 import { GameResult, IMiniGame } from "./IMiniGame";
 import { LobbyState } from "../rooms/schema/LobbyState";
+import { TapRateLimiter } from "../security/tapRate";
 
 export class TappingRace implements IMiniGame {
+  private tapRate = new TapRateLimiter();
+
   onInit(state: LobbyState): void {
+    this.tapRate.reset();
     // Reset all selected players' transient gameScore
     state.selectedPlayers.forEach(id => {
       const p = state.players.get(id);
@@ -12,9 +16,11 @@ export class TappingRace implements IMiniGame {
   }
 
   onMessage(client: Client, message: any, state: LobbyState): void {
+    if (!message || typeof message !== "object") return;
     if (message.action === "tap") {
       const p = state.players.get(client.sessionId);
       if (p && state.selectedPlayers.includes(client.sessionId)) {
+        if (!this.tapRate.allow(client.sessionId)) return;
         let inc = 1;
         if (p.activeEffects) {
           try {
@@ -25,6 +31,10 @@ export class TappingRace implements IMiniGame {
         p.gameScore += inc;
       }
     }
+  }
+
+  onPlayerDisconnect(sessionId: string, _state: LobbyState): void {
+    this.tapRate.forget(sessionId);
   }
 
   onTick(state: LobbyState): void {

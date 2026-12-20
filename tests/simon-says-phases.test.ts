@@ -159,8 +159,8 @@ describe("Simon Says phase timing", () => {
     const state = pair();
     game.onInit(state);
     openGo(game, state, 1, 1);
-    mock.timers.tick(GO_PHASE_MS);
     const first = data(state).sequence[0];
+    mock.timers.tick(GO_PHASE_MS);
     game.onMessage(client("a"), { action: "tap", color: first }, state);
     game.onMessage(client("b"), { action: "tap", color: first }, state);
     assert.equal(phase(state), "watch");
@@ -398,8 +398,8 @@ describe("Simon Says phase timing", () => {
     const state = roundState([{ id: "a", name: "Ada" }]);
     game.onInit(state);
     mock.timers.tick(simonSaysPlaybackMs(1, 1));
-    mock.timers.tick(GO_PHASE_MS);
     const first = data(state).sequence[0];
+    mock.timers.tick(GO_PHASE_MS);
     game.onMessage(client("a"), { action: "tap", color: first }, state);
 
     assert.equal(phase(state), "watch");
@@ -451,7 +451,8 @@ describe("Simon Says phase timing", () => {
     assert.equal(data(state, "a").phase, "input");
     assert.equal(state.timer, full - 2);
     assert.equal(data(state, "b").currentRound, 1);
-    assert.equal(data(state, "b").sequence.length, 1);
+    assert.equal(data(state, "b").sequence, undefined);
+    assert.equal(data(state, "b").sequenceLength, 1);
   });
 
   it("leaves other games on the one-second room clock", () => {
@@ -522,7 +523,8 @@ describe("Simon Says rejoin through the room", () => {
 
     assert.equal(seatPhase(room, "bea"), "input");
     assert.equal(seatPhase(room, "ada"), "input");
-    assert.equal(JSON.parse(room.state.players.get("bea")!.gameData).sequence.length, 1);
+    assert.equal(JSON.parse(room.state.players.get("bea")!.gameData).sequence, undefined);
+    assert.equal(JSON.parse(room.state.players.get("bea")!.gameData).sequenceLength, 1);
     assert.equal(room.state.timer, simonSaysInputSeconds(1) - 2);
     assert.equal(ada.sessionId, "ada");
 

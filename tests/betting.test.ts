@@ -1493,12 +1493,10 @@ async function eliminateThenLeave(room: LobbyRoom, clients: FakeClient[]): Promi
   room.state.phase = "playing";
   game.onInit(room.state);
   const holder = room.state.players.get(room.state.selectedPlayers[0])!;
-  const data = JSON.parse(holder.gameData);
-  data.phase = "input";
-  room.state.selectedPlayers.forEach((id) => {
-    room.state.players.get(id)!.gameData = JSON.stringify(data);
-  });
-  game.onMessage(client(cal.sessionId), { action: "tap", color: 99 }, room.state);
+  const watched = JSON.parse(holder.gameData);
+  const wrong = ((watched.sequence[0] as number) + 1) % 4;
+  await new Promise((resolve) => setTimeout(resolve, 1750 + 800 + 40));
+  game.onMessage(client(cal.sessionId), { action: "tap", color: wrong }, room.state);
   room.state.phase = "playing";
   await room.onLeave(bea as unknown as Client, CloseCode.CONSENTED);
   await room.onLeave(dee as unknown as Client, CloseCode.CONSENTED);

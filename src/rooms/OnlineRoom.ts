@@ -50,6 +50,8 @@ import {
   type OnlineMatchResult,
 } from "../online/matchResults";
 import { buildStandings } from "./matchLength";
+import { throttleJoinFromAuth } from "../security/joinThrottle";
+import type { IpSource } from "../security/clientIp";
 
 /** Random online matches always run 10 rounds. */
 export const ONLINE_TOTAL_ROUNDS = DEFAULT_TOTAL_ROUNDS;
@@ -133,6 +135,7 @@ export class OnlineRoom extends LobbyRoom {
 
   async onAuth(_client: Client, options: any, context: any): Promise<OnlineJoinAuth> {
     try {
+      throttleJoinFromAuth({ context: context as IpSource });
       const auth = await onlineJoinAuth({
         options,
         context,
@@ -140,6 +143,7 @@ export class OnlineRoom extends LobbyRoom {
         headers: context?.headers,
         request: context?.req ?? context?.request,
       });
+      throttleJoinFromAuth({ accountId: auth.userId });
       this.rejectIfRequeueCooldown(auth.userId);
       return auth;
     } catch (error) {

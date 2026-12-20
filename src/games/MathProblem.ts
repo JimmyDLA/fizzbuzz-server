@@ -57,22 +57,23 @@ export class MathProblem implements IMiniGame {
   private readonly maxQuestions = 5;
   private isTransitioning: boolean = false;
   private playerHistory = new Map<string, boolean[]>();
+  /** Server-only answer. Kept out of synced `gameData` until the reveal. */
+  private currentCorrect: number | null = null;
 
   onInit(state: LobbyState): void {
     this.currentQuestionIndex = 0;
     this.isTransitioning = false;
     const puz = generateMathProblem();
+    this.currentCorrect = puz.correct;
     
     const gameData = {
       question: puz.question,
       options: puz.options,
-      correct: puz.correct,
       winnerId: null as string | null,
       gameOver: false,
       isLockedOut: false,
       isTransitioning: false,
       roundWinner: "",
-      correctAnswer: puz.correct,
       index: this.currentQuestionIndex,
       wrongAnswers: [] as number[],
       totalQuestions: this.maxQuestions,
@@ -100,7 +101,7 @@ export class MathProblem implements IMiniGame {
       if (pData.gameOver || pData.isLockedOut) return;
       if (pData.wrongAnswers && pData.wrongAnswers.includes(message.answer)) return;
 
-      if (message.answer === pData.correct) {
+      if (this.currentCorrect !== null && message.answer === this.currentCorrect) {
         p.gameScore += 1;
         this.isTransitioning = true;
 
@@ -117,7 +118,7 @@ export class MathProblem implements IMiniGame {
             const lp = JSON.parse(sp.gameData || "{}");
             lp.isTransitioning = true;
             lp.roundWinner = p.name;
-            lp.correctAnswer = pData.correct;
+            lp.correctAnswer = this.currentCorrect;
             sp.gameData = JSON.stringify(lp);
           }
         });
@@ -142,13 +143,15 @@ export class MathProblem implements IMiniGame {
             state.timer = 1;
           } else {
             const puz = generateMathProblem();
+            this.currentCorrect = puz.correct;
             state.selectedPlayers.forEach(id => {
                const player = state.players.get(id);
                if (player) {
                   const lp = JSON.parse(player.gameData);
                   lp.question = puz.question;
                   lp.options = puz.options;
-                  lp.correct = puz.correct;
+                  delete lp.correct;
+                  delete lp.correctAnswer;
                   lp.wrongAnswers = [];
                   lp.isLockedOut = false;
                   lp.isTransitioning = false;
@@ -190,7 +193,7 @@ export class MathProblem implements IMiniGame {
               const lp = JSON.parse(sp.gameData || "{}");
               lp.isTransitioning = true;
               lp.roundWinner = "Nobody";
-              lp.correctAnswer = pData.correct;
+              lp.correctAnswer = this.currentCorrect;
               sp.gameData = JSON.stringify(lp);
             }
           });
@@ -214,13 +217,15 @@ export class MathProblem implements IMiniGame {
               state.timer = 1;
             } else {
               const puz = generateMathProblem();
+              this.currentCorrect = puz.correct;
               state.selectedPlayers.forEach(id => {
                  const player = state.players.get(id);
                  if (player) {
                     const lp = JSON.parse(player.gameData);
                     lp.question = puz.question;
                     lp.options = puz.options;
-                    lp.correct = puz.correct;
+                    delete lp.correct;
+                    delete lp.correctAnswer;
                     lp.wrongAnswers = [];
                     lp.isLockedOut = false;
                     lp.isTransitioning = false;
@@ -264,6 +269,7 @@ export class MathProblem implements IMiniGame {
           const lp = JSON.parse(sp.gameData || "{}");
           lp.isTransitioning = true;
           lp.roundWinner = "Nobody";
+          lp.correctAnswer = this.currentCorrect;
           sp.gameData = JSON.stringify(lp);
         }
       });
@@ -285,13 +291,15 @@ export class MathProblem implements IMiniGame {
           state.timer = 1;
         } else {
           const puz = generateMathProblem();
+          this.currentCorrect = puz.correct;
           state.selectedPlayers.forEach(id => {
              const player = state.players.get(id);
              if (player) {
                 const lp = JSON.parse(player.gameData);
                 lp.question = puz.question;
                 lp.options = puz.options;
-                lp.correct = puz.correct;
+                delete lp.correct;
+                delete lp.correctAnswer;
                 lp.wrongAnswers = [];
                 lp.isLockedOut = false;
                 lp.isTransitioning = false;
