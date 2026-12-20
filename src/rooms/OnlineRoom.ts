@@ -1,8 +1,13 @@
 import { Client, CloseCode, ServerError } from "@colyseus/core";
 import { LobbyRoom } from "./LobbyRoom";
 import type { Player } from "./schema/LobbyState";
-import { MAX_ROOM_PLAYERS } from "./connectedPlayers";
+import { MAX_ROOM_PLAYERS, countConnectedPlayers } from "./connectedPlayers";
 import { DEFAULT_TOTAL_ROUNDS } from "./matchLength";
+import {
+  applyFairTurnRound,
+  pickFairContestants,
+  type FairTurnRecord,
+} from "../online/fairTurns";
 import {
   OnlineAuthError,
   OnlineAuthErrorCode,
@@ -18,16 +23,24 @@ import {
   recordIdleKick,
 } from "../online/onlineIdleCooldown";
 import {
+  AFK_KICK_EVENT,
   COUNTDOWN_CANCELLED_EVENT,
   COUNTDOWN_CANCEL_NEW_PLAYER,
   COUNTDOWN_CANCEL_WAITING_FOR_PLAYERS,
   IDLE_KICK_EVENT,
   MIN_ONLINE_CONNECTED_PLAYERS,
+  ONLINE_AFK_AUTO_READY_STRIKE_LIMIT,
+  ONLINE_AFK_KICK_CODE,
+  ONLINE_AFK_KICK_MESSAGE,
+  ONLINE_AFK_KICK_REASON,
   ONLINE_IDLE_KICK_CODE,
   ONLINE_IDLE_KICK_MESSAGE,
   ONLINE_IDLE_KICK_REASON,
+  ONLINE_IN_MATCH_RECONNECT_GRACE_SEC,
+  ONLINE_MIN_IN_MATCH_PLAYERS,
   ONLINE_READY_DEADLINE_MS,
   ONLINE_READY_DISCONNECT_GRACE_SEC,
+  ONLINE_READY_GATE_AUTO_READY_MS,
   countdownCancelNotReadyReason,
   onlineStartCountdownMs,
 } from "../online/onlineConstants";
@@ -37,15 +50,23 @@ export const ONLINE_TOTAL_ROUNDS = DEFAULT_TOTAL_ROUNDS;
 /** Online rooms start at 3 connected players. */
 export { MIN_ONLINE_CONNECTED_PLAYERS };
 export {
+  AFK_KICK_EVENT,
   COUNTDOWN_CANCELLED_EVENT,
   IDLE_KICK_EVENT,
   MAX_ONLINE_PLAYERS,
+  ONLINE_AFK_AUTO_READY_STRIKE_LIMIT,
+  ONLINE_AFK_KICK_CODE,
+  ONLINE_AFK_KICK_MESSAGE,
+  ONLINE_AFK_KICK_REASON,
   ONLINE_FULL_ROOM_COUNTDOWN_MS,
   ONLINE_IDLE_KICK_CODE,
   ONLINE_IDLE_KICK_MESSAGE,
   ONLINE_IDLE_KICK_REASON,
+  ONLINE_IN_MATCH_RECONNECT_GRACE_SEC,
+  ONLINE_MIN_IN_MATCH_PLAYERS,
   ONLINE_READY_DEADLINE_MS,
   ONLINE_READY_DISCONNECT_GRACE_SEC,
+  ONLINE_READY_GATE_AUTO_READY_MS,
   ONLINE_START_COUNTDOWN_MS,
 } from "../online/onlineConstants";
 export const ONLINE_ROOM_NAME = "online";
@@ -77,6 +98,16 @@ export class OnlineRoom extends LobbyRoom {
   private readyDeadlineTimers = new Map<string, { clear(): void }>();
   /** Bumped whenever a player's deadline is started or cleared. */
   private readyDeadlineGeneration = new Map<string, number>();
+  /** In-match Ready to Spin / Ready to Play auto-ready timer. */
+  private readyGateTimer: { clear(): void } | null = null;
+  /** Bumped whenever the in-match ready-gate timer is started or cleared. */
+  private readyGateGeneration = 0;
+  /** Phase key for the ready gate that currently owns the 15s timer. */
+  private readyGateKey = "";
+  /** Consecutive auto-ready strikes keyed by verified userId. */
+  private afkAutoReadyStrikes = new Map<string, number>();
+  /** Fair-turn sit-out history keyed by verified userId. */
+  private fairTurnRecords = new Map<string, FairTurnRecord>();
 
   protected get minConnectedPlayers(): number {
     return MIN_ONLINE_CONNECTED_PLAYERS;
@@ -142,12 +173,17 @@ export class OnlineRoom extends LobbyRoom {
     if (seconds !== "manual" && this.isReadyUpPhase()) {
       return super.allowReconnection(previousClient, ONLINE_READY_DISCONNECT_GRACE_SEC);
     }
+    if (seconds !== "manual" && this.isInMatchPhase()) {
+      return super.allowReconnection(previousClient, ONLINE_IN_MATCH_RECONNECT_GRACE_SEC);
+    }
     return super.allowReconnection(previousClient, seconds);
   }
 
   async onLeave(client: Client, code?: number) {
     this.pauseReadyDeadline(client.sessionId);
-    const leaveCode = code === ONLINE_IDLE_KICK_CODE ? CloseCode.CONSENTED : code;
+    const leaveCode = code === ONLINE_IDLE_KICK_CODE || code === ONLINE_AFK_KICK_CODE
+      ? CloseCode.CONSENTED
+      : code;
     try {
       await super.onLeave(client, leaveCode);
     } finally {
@@ -165,6 +201,7 @@ export class OnlineRoom extends LobbyRoom {
   onDispose() {
     this.clearStartCountdownTimer();
     this.clearAllReadyDeadlines();
+    this.clearReadyGateTimer();
     if (this.state) this.state.startsAt = 0;
     for (const seat of this.onlineSeats.values()) {
       unregisterSession(seat.userId, seat.client);
@@ -181,6 +218,9 @@ export class OnlineRoom extends LobbyRoom {
     if (this.state?.phase !== "lobby") {
       this.clearReadyDeadline(player.id);
       player.readyDeadlineAt = 0;
+      if (isReady && this.isInMatchReadyGate()) {
+        this.resetAfkStrike(player);
+      }
       return;
     }
     if (isReady) {
@@ -225,10 +265,14 @@ export class OnlineRoom extends LobbyRoom {
     if (this.state) this.state.startsAt = 0;
     this.matchLocked = true;
     this.persistLock();
+    this.syncInMatchReadyGate();
   }
 
   protected onMatchStartCancelled(): void {
     this.clearStartCountdownTimer();
+    this.clearReadyGateTimer();
+    this.afkAutoReadyStrikes.clear();
+    this.fairTurnRecords.clear();
     if (this.state) this.state.startsAt = 0;
     this.matchLocked = false;
     this.persistUnlock();
@@ -268,6 +312,38 @@ export class OnlineRoom extends LobbyRoom {
       });
     }
     this.onMatchStartCancelled();
+  }
+
+  checkAllReady() {
+    super.checkAllReady();
+    this.evaluateEarlyMatchEnd();
+    this.syncInMatchReadyGate();
+  }
+
+  protected pickWheelContestants(contestantIds: string[], requiredPlayers: number): string[] {
+    if (requiredPlayers >= contestantIds.length) return [...contestantIds];
+    const keyed = contestantIds.map((sessionId) => {
+      const key = this.fairTurnKey(sessionId);
+      const record = this.fairTurnRecords.get(key);
+      return {
+        sessionId,
+        id: key,
+        sitOutStreak: record?.sitOutStreak ?? 0,
+        lastPlayedRound: record?.lastPlayedRound ?? 0,
+      };
+    });
+    const pickedKeys = new Set(pickFairContestants(keyed, requiredPlayers));
+    return keyed.filter((player) => pickedKeys.has(player.id)).map((player) => player.sessionId);
+  }
+
+  protected onWheelContestantsChosen(): void {
+    this.recordFairTurns();
+    this.syncInMatchReadyGate();
+  }
+
+  protected onSeatConnectionChanged(): void {
+    this.evaluateEarlyMatchEnd();
+    this.syncInMatchReadyGate();
   }
 
   private rejectIfRequeueCooldown(userId: string): void {
@@ -486,6 +562,178 @@ export class OnlineRoom extends LobbyRoom {
     if (!userId) return;
     unregisterSession(userId, seat?.client ?? client);
     this.onlineSeats.delete(client.sessionId);
+  }
+
+  private isInMatchPhase(): boolean {
+    const phase = this.state?.phase;
+    return phase === "chart"
+      || phase === "wheel"
+      || phase === "countdown"
+      || phase === "playing"
+      || phase === "resolution";
+  }
+
+  private isInMatchReadyGate(): boolean {
+    const phase = this.state?.phase;
+    return phase === "chart" || phase === "wheel";
+  }
+
+  private fairTurnKey(sessionId: string): string {
+    const player = this.state?.players.get(sessionId);
+    return player?.userId || this.onlineSeats.get(sessionId)?.userId || sessionId;
+  }
+
+  private recordFairTurns(): void {
+    if (!this.state) return;
+    const connected: string[] = [];
+    const selected = new Set<string>();
+    this.state.players.forEach((player, sessionId) => {
+      if (!player.isConnected) return;
+      const key = player.userId || sessionId;
+      connected.push(key);
+      if (this.state.selectedPlayers.includes(sessionId)) selected.add(key);
+    });
+    applyFairTurnRound(this.fairTurnRecords, connected, selected, this.state.roundCount + 1);
+  }
+
+  private resetAfkStrike(player: Player): void {
+    const key = player.userId || player.id;
+    this.afkAutoReadyStrikes.set(key, 0);
+  }
+
+  private evaluateEarlyMatchEnd(): void {
+    if (!this.state || this.matchIsOver) return;
+    if (!this.isInMatchPhase()) return;
+    if (countConnectedPlayers(this.state.players) >= ONLINE_MIN_IN_MATCH_PLAYERS) return;
+    this.endOnlineMatchEarly();
+  }
+
+  private endOnlineMatchEarly(): void {
+    if (!this.state || this.matchIsOver) return;
+    this.clearReadyGateTimer();
+    this.prepareEarlyMatchEnd();
+    this.state.endedEarly = true;
+    this.endMatch();
+  }
+
+  private syncInMatchReadyGate(): void {
+    if (!this.state || this.matchIsOver || !this.isInMatchReadyGate()) {
+      this.clearReadyGateTimer();
+      return;
+    }
+    if (this.readyGateIsSatisfied() || this.hasPendingAfkRemoval()) {
+      this.clearReadyGateTimer();
+      return;
+    }
+    const key = this.currentReadyGateKey();
+    if (this.readyGateTimer && this.readyGateKey === key) return;
+    this.startReadyGateTimer(key);
+  }
+
+  private currentReadyGateKey(): string {
+    const selected = this.state?.selectedPlayers.toArray().join(",") ?? "";
+    return `${this.state?.phase ?? ""}:${this.state?.roundCount ?? 0}:${selected}`;
+  }
+
+  private hasPendingAfkRemoval(): boolean {
+    if (!this.state) return false;
+    let pending = false;
+    this.state.players.forEach((player, sessionId) => {
+      if (!player.isConnected || player.isReady) return;
+      const key = player.userId || sessionId;
+      if ((this.afkAutoReadyStrikes.get(key) ?? 0) >= ONLINE_AFK_AUTO_READY_STRIKE_LIMIT) {
+        pending = true;
+      }
+    });
+    return pending;
+  }
+
+  private readyGateIsSatisfied(): boolean {
+    if (!this.state) return true;
+    if (this.state.phase === "wheel") {
+      const required = this.state.selectedPlayers.toArray();
+      let connectedSelected = 0;
+      for (const id of required) {
+        const player = this.state.players.get(id);
+        if (!player?.isConnected) continue;
+        connectedSelected += 1;
+        if (!player.isReady) return false;
+      }
+      return connectedSelected > 0;
+    }
+    let connected = 0;
+    let allReady = true;
+    this.state.players.forEach((player) => {
+      if (!player.isConnected) return;
+      connected += 1;
+      if (!player.isReady) allReady = false;
+    });
+    return connected > 0 && allReady;
+  }
+
+  private startReadyGateTimer(key: string): void {
+    this.clearReadyGateTimer();
+    this.readyGateKey = key;
+    const generation = ++this.readyGateGeneration;
+    this.readyGateTimer = this.clock.setTimeout(() => {
+      if (generation !== this.readyGateGeneration) return;
+      this.readyGateTimer = null;
+      this.autoReadyInMatchGate();
+    }, ONLINE_READY_GATE_AUTO_READY_MS);
+  }
+
+  private clearReadyGateTimer(): void {
+    if (this.readyGateTimer) {
+      this.readyGateTimer.clear();
+      this.readyGateTimer = null;
+    }
+    this.readyGateKey = "";
+    this.readyGateGeneration += 1;
+  }
+
+  private autoReadyInMatchGate(): void {
+    if (!this.state || this.matchIsOver || !this.isInMatchReadyGate()) return;
+
+    const kickIds: string[] = [];
+    this.state.players.forEach((player, sessionId) => {
+      if (!player.isConnected || player.isReady) return;
+      const key = player.userId || sessionId;
+      const strikes = (this.afkAutoReadyStrikes.get(key) ?? 0) + 1;
+      this.afkAutoReadyStrikes.set(key, strikes);
+      if (strikes >= ONLINE_AFK_AUTO_READY_STRIKE_LIMIT) {
+        kickIds.push(sessionId);
+        return;
+      }
+      player.isReady = true;
+    });
+
+    for (const sessionId of kickIds) {
+      this.kickAfkPlayer(sessionId);
+    }
+
+    this.checkAllReady();
+  }
+
+  private kickAfkPlayer(sessionId: string): void {
+    const player = this.state?.players.get(sessionId);
+    if (!player || !player.isConnected) return;
+    const seat = this.onlineSeats.get(sessionId);
+    const client = seat?.client ?? this.clients.find((entry) => entry.sessionId === sessionId);
+    if (!client) return;
+
+    try {
+      client.send(AFK_KICK_EVENT, {
+        reason: ONLINE_AFK_KICK_REASON,
+        message: ONLINE_AFK_KICK_MESSAGE,
+      });
+    } catch {
+      // The socket may already be gone; still close with the AFK code.
+    }
+    try {
+      client.leave(ONLINE_AFK_KICK_CODE, ONLINE_AFK_KICK_REASON);
+    } catch {
+      // Ignore disconnect errors. onLeave still recomputes the match.
+    }
   }
 }
 

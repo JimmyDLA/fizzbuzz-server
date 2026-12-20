@@ -9,6 +9,7 @@ import {
   ONLINE_IDLE_KICK_CODE,
   ONLINE_IDLE_KICK_MESSAGE,
   ONLINE_IDLE_KICK_REASON,
+  ONLINE_IN_MATCH_RECONNECT_GRACE_SEC,
   ONLINE_READY_DEADLINE_MS,
   ONLINE_READY_DISCONNECT_GRACE_SEC,
   ONLINE_ROOM_NAME,
@@ -282,7 +283,7 @@ describe("online ready timeout and idle kick", () => {
     assert.equal(ONLINE_IDLE_STRIKE_WINDOW_MS, 10 * 60 * 1000);
   });
 
-  it("uses a 15s reconnect grace during online ready-up and keeps party grace at 120s", async () => {
+  it("uses a 15s reconnect grace during online ready-up, 30s in-match, and keeps party grace at 120s", async () => {
     assert.equal(ONLINE_READY_DISCONNECT_GRACE_SEC, 15);
     assert.equal(RECONNECT_GRACE_SECONDS, 120);
 
@@ -310,14 +311,20 @@ describe("online ready timeout and idle kick", () => {
     assert.equal(online.state.players.has("p1"), false);
 
     const match = bootOnlineRoom();
-    const matchClient = addOnlinePlayer(match, "m1", "Ada") as FakeClient & { reconnectionToken?: string };
+    const matchClients = [
+      addOnlinePlayer(match, "m1", "Ada"),
+      addOnlinePlayer(match, "m2", "Bea"),
+      addOnlinePlayer(match, "m3", "Cal"),
+      addOnlinePlayer(match, "m4", "Dee"),
+    ];
+    const matchClient = matchClients[0] as FakeClient & { reconnectionToken?: string };
     matchClient.reconnectionToken = "m1-grace";
     match.state.phase = "chart";
     const matchIndex = match.clients.findIndex((entry) => entry.sessionId === matchClient.sessionId);
     if (matchIndex >= 0) match.clients.splice(matchIndex, 1);
     const matchPending = match.onLeave(matchClient as unknown as Client, 1006);
     await Promise.resolve();
-    assert.equal(graceTimeoutMs(match, "m1"), RECONNECT_GRACE_SECONDS * 1000);
+    assert.equal(graceTimeoutMs(match, "m1"), ONLINE_IN_MATCH_RECONNECT_GRACE_SEC * 1000);
     expireGrace(match, "m1");
     await matchPending;
 
