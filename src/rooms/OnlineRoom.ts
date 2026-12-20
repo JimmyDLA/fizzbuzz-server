@@ -15,7 +15,17 @@ import {
   type OnlineJoinAuth,
   type OnlineJoinAuthRequest,
 } from "../online/onlineAuth";
-import { registerSession, unregisterSession } from "../online/onlineSessionRegistry";
+import {
+  getRegisteredSession,
+  registerSession,
+  unregisterSession,
+  SESSION_REPLACED_CLOSE_CODE,
+} from "../online/onlineSessionRegistry";
+import {
+  logOnlineEvent,
+  type OnlineKickReason,
+  type OnlineLeaveReason,
+} from "../online/onlineLogger";
 import {
   formatRequeueCooldownMessage,
   getCooldownRemainingMs,
@@ -132,6 +142,12 @@ export class OnlineRoom extends LobbyRoom {
   private matchRoster = new Map<string, OnlineMatchRosterEntry>();
   /** Match ids already handed to the recorder, so a second podium cannot double-send. */
   private recordedMatchIds = new Set<string>();
+  /** Match ids that already emitted an `end` lifecycle log. */
+  private loggedEndMatchIds = new Set<string>();
+  /** Waiting-lobby clock used for `start.waitMs`. Reset when the room returns to lobby. */
+  private lobbyWaitStartedAtMs = Date.now();
+  /** Session ids the server is kicking, so the following leave can use reason `kicked`. */
+  private pendingKickReasons = new Map<string, OnlineKickReason>();
 
   protected get minConnectedPlayers(): number {
     return MIN_ONLINE_CONNECTED_PLAYERS;
@@ -169,6 +185,7 @@ export class OnlineRoom extends LobbyRoom {
     const created = super.onCreate(options);
     this.state.totalRounds = ONLINE_TOTAL_ROUNDS;
     this.state.startsAt = 0;
+    this.lobbyWaitStartedAtMs = Date.now();
     await created;
   }
 
@@ -191,9 +208,18 @@ export class OnlineRoom extends LobbyRoom {
       this.cancelStartCountdown(COUNTDOWN_CANCEL_NEW_PLAYER);
     }
     super.onJoin(client, options);
+    const previous = getRegisteredSession(auth.userId);
+    if (previous && previous.client !== client) {
+      this.logKick(previous.roomId || this.roomId, auth.userId, "session_replaced");
+    }
     this.onlineSeats.set(client.sessionId, { userId: auth.userId, client });
     registerSession(auth.userId, client, this.roomId);
     this.syncReadyDeadlineForSession(client.sessionId);
+    logOnlineEvent({
+      event: "join",
+      roomId: this.roomId,
+      userId: auth.userId,
+    });
   }
 
   allowReconnection(previousClient: Client, seconds: number | "manual") {
@@ -208,6 +234,8 @@ export class OnlineRoom extends LobbyRoom {
 
   async onLeave(client: Client, code?: number) {
     this.pauseReadyDeadline(client.sessionId);
+    const userId = this.onlineUserIdForClient(client);
+    const pendingKick = this.pendingKickReasons.get(client.sessionId);
     const leaveCode = code === ONLINE_IDLE_KICK_CODE || code === ONLINE_AFK_KICK_CODE
       ? CloseCode.CONSENTED
       : code;
@@ -227,6 +255,8 @@ export class OnlineRoom extends LobbyRoom {
         this.clearReadyDeadline(client.sessionId);
         this.releaseOnlineSession(client);
       }
+      this.logLeaveIfDeparted(client, userId, code, pendingKick);
+      this.pendingKickReasons.delete(client.sessionId);
       this.keepMatchLock();
     }
   }
@@ -256,8 +286,10 @@ export class OnlineRoom extends LobbyRoom {
     const trimmed = userId.trim();
     if (!trimmed) return false;
     let kicked = false;
-    for (const seat of this.onlineSeats.values()) {
+    for (const [sessionId, seat] of this.onlineSeats.entries()) {
       if (seat.userId !== trimmed) continue;
+      this.pendingKickReasons.set(sessionId, "account_deleted");
+      this.logKick(this.roomId, seat.userId, "account_deleted");
       try {
         seat.client.leave(CloseCode.CONSENTED);
       } catch {
@@ -277,6 +309,7 @@ export class OnlineRoom extends LobbyRoom {
       unregisterSession(seat.userId, seat.client);
     }
     this.onlineSeats.clear();
+    this.pendingKickReasons.clear();
     if (this.gameLoopInterval) {
       clearInterval(this.gameLoopInterval);
       this.gameLoopInterval = null;
@@ -335,6 +368,7 @@ export class OnlineRoom extends LobbyRoom {
     if (this.state) this.state.startsAt = 0;
     this.matchLocked = true;
     this.beginOnlineMatchTracking();
+    this.logMatchStart();
     this.persistLock();
     this.syncInMatchReadyGate();
   }
@@ -347,6 +381,7 @@ export class OnlineRoom extends LobbyRoom {
     this.clearOnlineMatchTracking();
     if (this.state) this.state.startsAt = 0;
     this.matchLocked = false;
+    this.lobbyWaitStartedAtMs = Date.now();
     this.persistUnlock();
     this.resetNonReadyDeadlines();
   }
@@ -374,6 +409,7 @@ export class OnlineRoom extends LobbyRoom {
   protected endMatch(): void {
     super.endMatch();
     this.saveOnlineMatchResult();
+    this.logMatchEnd();
   }
 
   protected keepMatchLock(): void {
@@ -766,6 +802,8 @@ export class OnlineRoom extends LobbyRoom {
     } catch {
       // The socket may already be gone; still close with the idle code.
     }
+    this.pendingKickReasons.set(sessionId, "idle");
+    this.logKick(this.roomId, userId ?? null, "idle");
     try {
       client.leave(ONLINE_IDLE_KICK_CODE, ONLINE_IDLE_KICK_REASON);
     } catch {
@@ -954,11 +992,104 @@ export class OnlineRoom extends LobbyRoom {
     } catch {
       // The socket may already be gone; still close with the AFK code.
     }
+    const userId = player.userId || seat?.userId || null;
+    this.pendingKickReasons.set(sessionId, "afk");
+    this.logKick(this.roomId, userId, "afk");
     try {
       client.leave(ONLINE_AFK_KICK_CODE, ONLINE_AFK_KICK_REASON);
     } catch {
       // Ignore disconnect errors. onLeave still recomputes the match.
     }
+  }
+
+  private onlineUserIdForClient(client: Client): string | null {
+    const seat = this.onlineSeats.get(client.sessionId);
+    if (seat?.userId) return seat.userId;
+    const player = this.state?.players.get(client.sessionId);
+    const fromPlayer = player?.userId?.trim();
+    if (fromPlayer) return fromPlayer;
+    return readOnlineAuth(client)?.userId ?? null;
+  }
+
+  private logKick(roomId: string, userId: string | null, reason: OnlineKickReason): void {
+    logOnlineEvent({
+      event: "kick",
+      roomId,
+      userId,
+      reason,
+    });
+  }
+
+  private logLeaveIfDeparted(
+    client: Client,
+    userId: string | null,
+    code: number | undefined,
+    pendingKick: OnlineKickReason | undefined,
+  ): void {
+    const player = this.state?.players.get(client.sessionId);
+    if (player?.isConnected) return;
+
+    const reason = this.leaveReason(code, pendingKick, Boolean(player));
+    logOnlineEvent({
+      event: "leave",
+      roomId: this.roomId,
+      userId,
+      reason,
+    });
+  }
+
+  private leaveReason(
+    code: number | undefined,
+    pendingKick: OnlineKickReason | undefined,
+    seatStillHeld: boolean,
+  ): OnlineLeaveReason {
+    if (
+      pendingKick
+      || code === ONLINE_IDLE_KICK_CODE
+      || code === ONLINE_AFK_KICK_CODE
+      || code === SESSION_REPLACED_CLOSE_CODE
+    ) {
+      return "kicked";
+    }
+    if (code === CloseCode.CONSENTED) return "voluntary";
+    if (seatStillHeld) return "disconnect";
+    return "timeout";
+  }
+
+  private logMatchStart(): void {
+    const lobbySize = this.matchRoster.size > 0
+      ? this.matchRoster.size
+      : (this.state ? countConnectedPlayers(this.state.players) : 0);
+    logOnlineEvent({
+      event: "start",
+      roomId: this.roomId,
+      userId: null,
+      lobbySize,
+      waitMs: Math.max(0, Date.now() - this.lobbyWaitStartedAtMs),
+      matchId: this.matchId || null,
+      playerCount: lobbySize,
+    });
+  }
+
+  private logMatchEnd(): void {
+    if (!this.state) return;
+    const matchId = this.matchId;
+    if (matchId && this.loggedEndMatchIds.has(matchId)) return;
+    if (matchId) this.loggedEndMatchIds.add(matchId);
+
+    const endedEarly = this.state.endedEarly === true;
+    const playerCount = this.matchRoster.size;
+    logOnlineEvent({
+      event: "end",
+      roomId: this.roomId,
+      userId: null,
+      outcome: endedEarly ? "endedEarly" : "completed",
+      endedEarly,
+      matchId: matchId || null,
+      roundsPlayed: this.state.roundCount,
+      playerCount,
+      lobbySize: playerCount,
+    });
   }
 }
 
