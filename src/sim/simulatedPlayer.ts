@@ -154,7 +154,8 @@ export class SimulatedPlayer {
       return;
     }
     if (this.playTimer) return;
-    this.playTimer = setInterval(() => this.sendPlayAction(state), 40);
+    // Stay under ON-19 tap (25/s), pump (16/s), and message refill (40/s) caps.
+    this.playTimer = setInterval(() => this.sendPlayAction(state), 80);
     this.sendPlayAction(state);
   }
 

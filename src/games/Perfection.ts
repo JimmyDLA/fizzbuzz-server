@@ -1,16 +1,26 @@
 import { Client } from "@colyseus/core";
 import { GameResult, IMiniGame } from "./IMiniGame";
 import { LobbyState } from "../rooms/schema/LobbyState";
+import { isFiniteInt } from "../security/numbers";
+import { SlidingWindowCounter } from "../security/slidingWindow";
+import { PERFECTION_SHAPE_COUNT, TAP_WINDOW_MS, readSecurityConfig } from "../security/securityConfig";
 
 export class Perfection implements IMiniGame {
   private winnerId: string | null = null;
   private shapes: number[] = [];
+  private placed = new Map<string, Set<number>>();
+  private placeRate = new SlidingWindowCounter(
+    TAP_WINDOW_MS,
+    readSecurityConfig().maxPlacesPerSecond,
+  );
 
   onInit(state: LobbyState): void {
     this.winnerId = null;
+    this.placed.clear();
+    this.placeRate.clear();
 
     // Generate a randomized layout of 16 shapes (indices 0 to 15)
-    this.shapes = Array.from({ length: 16 }, (_, i) => i);
+    this.shapes = Array.from({ length: PERFECTION_SHAPE_COUNT }, (_, i) => i);
     for (let i = this.shapes.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
       [this.shapes[i], this.shapes[j]] = [this.shapes[j], this.shapes[i]];
@@ -27,39 +37,50 @@ export class Perfection implements IMiniGame {
       if (p) {
         p.gameScore = 0; // tracks number of correctly placed shapes
         p.gameData = JSON.stringify(gameData);
+        this.placed.set(id, new Set());
       }
     });
   }
 
   onMessage(client: Client, message: any, state: LobbyState): void {
     if (this.winnerId) return;
+    if (!message || typeof message !== "object") return;
+    if (message.action !== "place") return;
 
-    if (message.action === "place") {
-      const p = state.players.get(client.sessionId);
-      if (!p || !state.selectedPlayers.includes(client.sessionId)) return;
+    const p = state.players.get(client.sessionId);
+    if (!p || !state.selectedPlayers.includes(client.sessionId)) return;
 
-      // Increment progress
-      p.gameScore += 1;
+    const shapeId = readShapeId(message);
+    if (shapeId === undefined) return;
 
-      // Check if finished
-      if (p.gameScore >= 16) {
-        this.winnerId = client.sessionId;
+    const already = this.placed.get(client.sessionId) ?? new Set<number>();
+    if (shapeId !== null && already.has(shapeId)) return;
+    if (!this.placeRate.tryHit(client.sessionId)) return;
 
-        // Set finished state for all players
-        state.selectedPlayers.forEach(id => {
-          const player = state.players.get(id);
-          if (player) {
-            player.gameData = JSON.stringify({
-              finished: true,
-              winnerId: this.winnerId,
-              shapes: this.shapes,
-            });
-          }
-        });
+    if (shapeId !== null) already.add(shapeId);
+    this.placed.set(client.sessionId, already);
 
-        // Terminate play immediately
-        state.timer = 1;
-      }
+    // Increment progress from the server count, never from a client score.
+    p.gameScore = Math.min(PERFECTION_SHAPE_COUNT, (p.gameScore || 0) + 1);
+
+    // Check if finished
+    if (p.gameScore >= PERFECTION_SHAPE_COUNT) {
+      this.winnerId = client.sessionId;
+
+      // Set finished state for all players
+      state.selectedPlayers.forEach(id => {
+        const player = state.players.get(id);
+        if (player) {
+          player.gameData = JSON.stringify({
+            finished: true,
+            winnerId: this.winnerId,
+            shapes: this.shapes,
+          });
+        }
+      });
+
+      // Terminate play immediately
+      state.timer = 1;
     }
   }
 
@@ -68,6 +89,8 @@ export class Perfection implements IMiniGame {
   }
 
   onPlayerDisconnect(sessionId: string, state: LobbyState): void {
+    this.placed.delete(sessionId);
+    this.placeRate.forget(sessionId);
     if (this.winnerId === sessionId) {
       this.winnerId = null;
     }
@@ -147,4 +170,12 @@ export class Perfection implements IMiniGame {
       actionScores,
     };
   }
+}
+
+/** `null` means the client omitted a shape id (legacy place). `undefined` means reject. */
+function readShapeId(message: { shapeId?: unknown; shapeIndex?: unknown; index?: unknown }): number | null | undefined {
+  const raw = message.shapeId ?? message.shapeIndex ?? message.index;
+  if (raw === undefined) return null;
+  if (!isFiniteInt(raw) || raw < 0 || raw >= PERFECTION_SHAPE_COUNT) return undefined;
+  return raw;
 }
