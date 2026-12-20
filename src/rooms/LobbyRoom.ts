@@ -46,6 +46,14 @@ import {
 } from "./matchLength";
 import { specialtyCardDropPool, specialtyCardRarity } from "./specialtyCards";
 import type { OnlineJoinAuth } from "../online/onlineAuth";
+import {
+  countdownPhaseSeconds,
+  defaultPlayingTimerSeconds,
+  gameTickMs,
+  playingTimerSecondsForCategory,
+  postGameWaitMs,
+  scaleTestDelay,
+} from "../online/onlineTiming";
 
 const GAME_TYPES = ["1v1", "2v2", "BR"];
 const CATEGORIES = ["Tapping Race", "Math Problem", "Hot Potato", "Lumber Cut", "Trivia", "Rock Paper Scissors", "Cyclone", "Balloon Inflate", "Simon Says", "Scrabble", "Screen Painting", "Perfection", "Stake Your Claim"];
@@ -1976,7 +1984,7 @@ export class LobbyRoom extends Room {
   startCountdownPhase() {
     this.isCardLocked = false;
     this.state.phase = "countdown";
-    this.state.timer = 5;
+    this.state.timer = countdownPhaseSeconds();
 
     this.gameLoopInterval = setInterval(() => {
       this.state.timer--;
@@ -1986,12 +1994,12 @@ export class LobbyRoom extends Room {
           this.startPlayingPhase();
         }
       }
-    }, 1000);
+    }, gameTickMs());
   }
 
   startPlayingPhase() {
     this.state.phase = "playing";
-    this.state.timer = 20;
+    this.state.timer = defaultPlayingTimerSeconds();
 
     // Reset player gameData to prevent stale state propagation from previous rounds
     this.state.players.forEach(p => {
@@ -2004,7 +2012,7 @@ export class LobbyRoom extends Room {
         break;
       case "Math Problem":
         this.activeGame = new MathProblem();
-        this.state.timer = 35; // Generous time for solving math problems
+        this.state.timer = playingTimerSecondsForCategory("Math Problem");
         break;
       case "Hot Potato":
         this.activeGame = new HotPotato();
@@ -2014,40 +2022,40 @@ export class LobbyRoom extends Room {
         break;
       case "Trivia":
         this.activeGame = new Trivia();
-        this.state.timer = 60; // 5 questions
+        this.state.timer = playingTimerSecondsForCategory("Trivia");
         break;
       case "Rock Paper Scissors":
         this.activeGame = new RockPaperScissors();
-        this.state.timer = 60; // Max duration, usually ends earlier via logic
+        this.state.timer = playingTimerSecondsForCategory("Rock Paper Scissors");
         break;
       case "Cyclone":
         this.activeGame = new Cyclone();
-        this.state.timer = 30; // Max time to hit stop
+        this.state.timer = playingTimerSecondsForCategory("Cyclone");
         break;
       case "Balloon Inflate":
         this.activeGame = new BalloonInflate();
-        this.state.timer = 30; // Race to pop balloon
+        this.state.timer = playingTimerSecondsForCategory("Balloon Inflate");
         break;
       case "Simon Says":
         this.activeGame = new SimonSays();
-        this.state.timer = 5; // Simon Says controls its own timing loop internally
+        this.state.timer = playingTimerSecondsForCategory("Simon Says");
         break;
       case "Scrabble":
         this.activeGame = new Scrabble();
-        this.state.timer = 45; // Generous time for forming words
+        this.state.timer = playingTimerSecondsForCategory("Scrabble");
         break;
       case "Screen Painting":
         this.activeGame = new ScreenPainting();
-        this.state.timer = 25; // Race against time
+        this.state.timer = playingTimerSecondsForCategory("Screen Painting");
         break;
       case "Perfection":
         this.activeGame = new Perfection();
-        this.state.timer = 40; // Race against time
+        this.state.timer = playingTimerSecondsForCategory("Perfection");
         break;
       case "Stake Your Claim":
         this.activeGame = new StakeYourClaim();
         // Intro, the 10s pick window, and reveal own the clock. Hold it off the 20s default.
-        this.state.timer = 1;
+        this.state.timer = playingTimerSecondsForCategory("Stake Your Claim");
         break;
       default:
         this.activeGame = new TappingRace();
@@ -2075,9 +2083,9 @@ export class LobbyRoom extends Room {
             this.activeGame = null;
             this.startResolutionPhase();
           }
-        }, 3000);
+        }, postGameWaitMs());
       }
-    }, 1000);
+    }, gameTickMs());
   }
 
   /**

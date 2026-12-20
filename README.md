@@ -60,6 +60,17 @@ FizzBuzz is an interactive multiplayer party game where players connect to a sha
    ```
    The server will typically start on `http://localhost:2567`.
 
+### Simulated online players
+
+Online rooms authenticate with Supabase JWTs. For local harness runs, start the server with `NODE_ENV=test` so `onAuth` accepts test-signed tokens, then connect simulated players:
+
+```bash
+ALLOW_DEV_TOOLS=1 NODE_ENV=test PORT=2567 npm start
+npm run sim -- --players 6 --url ws://localhost:2567 --scenario ready
+```
+
+`--scenario` can be `ready`, `unready`, `leave`, `join-late`, `idle`, or `mixed`. Test-signed tokens are rejected unless `NODE_ENV` is exactly `test`.
+
 ### Production
 
 ```bash

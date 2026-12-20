@@ -41,6 +41,15 @@ npm test
 
 That runs `node -r ts-node/register --test tests/**/*.test.ts`.
 
+## Simulated online players
+
+```bash
+ALLOW_DEV_TOOLS=1 NODE_ENV=test PORT=2567 npm start
+npm run sim -- --players 6 --url ws://localhost:2567 --scenario ready
+```
+
+`npm run sim` signs `NODE_ENV=test` tokens and connects to a local server. Scenarios: `ready`, `unready`, `leave`, `join-late`, `idle`, `mixed`.
+
 ## Production build
 
 ```bash

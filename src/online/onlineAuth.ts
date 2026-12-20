@@ -6,6 +6,12 @@ import {
   type JWTVerifyGetKey,
 } from "jose";
 import { isDisplayNameAllowed } from "./displayNameFilter";
+import {
+  ONLINE_TEST_TOKEN_ISSUER,
+  isOnlineTestAuthEnabled,
+  isOnlineTestToken,
+  resolveOnlineTestAuthSecret,
+} from "./onlineTestAuth";
 
 /** User-facing copy for missing, expired, or otherwise unusable online credentials. */
 export const ONLINE_AUTH_SIGN_IN_MESSAGE = "Please sign in again";
@@ -168,6 +174,16 @@ export async function verifyOnlineJoinAuth(
 
   const env = deps.env ?? process.env;
   const nowMs = deps.now?.() ?? Date.now();
+
+  // Test-signed tokens are a harness/sim path. They never authenticate a
+  // production, development, or unset NODE_ENV process.
+  if (isOnlineTestToken(token)) {
+    if (!isOnlineTestAuthEnabled(env)) {
+      throw new OnlineAuthError(OnlineAuthErrorCode.AUTH_INVALID, ONLINE_AUTH_SIGN_IN_MESSAGE);
+    }
+    return verifyOnlineTestJoinAuth(token, env);
+  }
+
   const claims = await verifySupabaseAccessToken(token, env, deps);
   const userId = readNonEmptyString(claims.sub);
   if (!userId) {
@@ -216,6 +232,45 @@ export function resolveSupabaseJwksUrl(env: NodeJS.ProcessEnv = process.env): st
   const configured = env.SUPABASE_JWKS_URL?.trim();
   if (configured) return configured;
   return `${resolveSupabaseIssuer(env)}/.well-known/jwks.json`;
+}
+
+async function verifyOnlineTestJoinAuth(
+  token: string,
+  env: NodeJS.ProcessEnv,
+): Promise<OnlineJoinAuth> {
+  if (!isOnlineTestAuthEnabled(env)) {
+    throw new OnlineAuthError(OnlineAuthErrorCode.AUTH_INVALID, ONLINE_AUTH_SIGN_IN_MESSAGE);
+  }
+
+  let payload: JWTPayload & { displayName?: unknown; name?: unknown; role?: unknown; is_anonymous?: unknown };
+  try {
+    const secret = new TextEncoder().encode(resolveOnlineTestAuthSecret(env));
+    const verified = await jwtVerify(token, secret, {
+      issuer: ONLINE_TEST_TOKEN_ISSUER,
+      audience: SUPABASE_AUTH_AUDIENCE,
+    });
+    payload = verified.payload;
+  } catch (error) {
+    throw mapJoseError(error);
+  }
+
+  if (payload.is_anonymous === true || payload.role === "anon") {
+    throw new OnlineAuthError(OnlineAuthErrorCode.AUTH_INVALID, ONLINE_AUTH_SIGN_IN_MESSAGE);
+  }
+
+  const userId = readNonEmptyString(payload.sub);
+  const displayName = readNonEmptyString(payload.displayName) ?? readNonEmptyString(payload.name);
+  if (!userId || !displayName) {
+    throw new OnlineAuthError(OnlineAuthErrorCode.AUTH_INVALID, ONLINE_AUTH_SIGN_IN_MESSAGE);
+  }
+  if (!isDisplayNameAllowed(displayName)) {
+    throw new OnlineAuthError(
+      OnlineAuthErrorCode.DISPLAY_NAME_NOT_ALLOWED,
+      DISPLAY_NAME_NOT_ALLOWED_JOIN_MESSAGE,
+      403,
+    );
+  }
+  return { userId, displayName };
 }
 
 async function verifySupabaseAccessToken(

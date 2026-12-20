@@ -1,6 +1,7 @@
 import { Client } from "@colyseus/core";
 import { GameResult, IMiniGame } from "./IMiniGame";
 import { LobbyState } from "../rooms/schema/LobbyState";
+import { scaleTestDelay } from "../online/onlineTiming";
 
 /**
  * GO stays up after playback and before the input countdown.
@@ -42,13 +43,13 @@ export function simonSaysInputSeconds(sequenceLength: number): number {
 }
 
 function armTimeout(callback: () => void, ms: number): ReturnType<typeof setTimeout> {
-  const handle = setTimeout(callback, ms);
+  const handle = setTimeout(callback, scaleTestDelay(ms));
   detach(handle);
   return handle;
 }
 
 function armInterval(callback: () => void, ms: number): ReturnType<typeof setInterval> {
-  const handle = setInterval(callback, ms);
+  const handle = setInterval(callback, scaleTestDelay(ms));
   detach(handle);
   return handle;
 }
