@@ -14,6 +14,7 @@ export const OnlineAuthErrorCode = {
   AUTH_EXPIRED: "AUTH_EXPIRED",
   AUTH_INVALID: "AUTH_INVALID",
   USER_BANNED: "USER_BANNED",
+  REQUEUE_COOLDOWN: "REQUEUE_COOLDOWN",
 } as const;
 
 export type OnlineAuthErrorCode = (typeof OnlineAuthErrorCode)[keyof typeof OnlineAuthErrorCode];
@@ -21,13 +22,28 @@ export type OnlineAuthErrorCode = (typeof OnlineAuthErrorCode)[keyof typeof Onli
 export class OnlineAuthError extends Error {
   readonly code: OnlineAuthErrorCode;
   readonly status: number;
+  readonly remainingMs?: number;
+  readonly cooldownUntil?: number;
 
-  constructor(code: OnlineAuthErrorCode, message: string, status = code === "USER_BANNED" ? 403 : 401) {
+  constructor(
+    code: OnlineAuthErrorCode,
+    message: string,
+    status = defaultAuthStatus(code),
+    extras?: { remainingMs?: number; cooldownUntil?: number },
+  ) {
     super(message);
     this.name = "OnlineAuthError";
     this.code = code;
     this.status = status;
+    this.remainingMs = extras?.remainingMs;
+    this.cooldownUntil = extras?.cooldownUntil;
   }
+}
+
+function defaultAuthStatus(code: OnlineAuthErrorCode): number {
+  if (code === "USER_BANNED") return 403;
+  if (code === "REQUEUE_COOLDOWN") return 429;
+  return 401;
 }
 
 /** Verified identity returned to online-room `onAuth`. Stored on `client.auth`. */
