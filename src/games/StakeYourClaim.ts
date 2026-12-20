@@ -1,6 +1,7 @@
 import { Client } from "@colyseus/core";
 import { GameResult, IMiniGame, emptyGameResult } from "./IMiniGame";
 import { LobbyState } from "../rooms/schema/LobbyState";
+import { scaleTestDelay } from "../online/onlineTiming";
 
 /**
  * Stake Your Claim.
@@ -96,13 +97,13 @@ type Phase = "intro" | "picking" | "reveal" | "gameover";
 const runIds = new WeakMap<LobbyState, string>();
 
 function armTimeout(callback: () => void, ms: number): ReturnType<typeof setTimeout> {
-  const handle = setTimeout(callback, ms);
+  const handle = setTimeout(callback, scaleTestDelay(ms));
   detach(handle);
   return handle;
 }
 
 function armInterval(callback: () => void, ms: number): ReturnType<typeof setInterval> {
-  const handle = setInterval(callback, ms);
+  const handle = setInterval(callback, scaleTestDelay(ms));
   detach(handle);
   return handle;
 }

@@ -7,7 +7,9 @@
     "lint": "eslint .",
     "build": "tsc -p tsconfig.build.json",
     "start": "ALLOW_DEV_TOOLS=1 NODE_ENV=development ts-node src/index.ts",
-    "start:prod": "node dist/index.js"
+    "start:prod": "node dist/index.js",
+    "sim": "ts-node src/sim/runSim.ts",
+    "test:soak": "NODE_ENV=test node -r ts-node/register --test tests/online-soak.test.ts"
   },
   "keywords": [],
   "author": "",
@@ -16,6 +18,7 @@
   "dependencies": {
     "@colyseus/core": "^0.17.39",
     "@colyseus/schema": "^4.0.26",
+    "@colyseus/sdk": "^0.17.43",
     "@colyseus/ws-transport": "^0.17.11",
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",

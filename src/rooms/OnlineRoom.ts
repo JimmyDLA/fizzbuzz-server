@@ -42,8 +42,12 @@ import {
   ONLINE_READY_DISCONNECT_GRACE_SEC,
   ONLINE_READY_GATE_AUTO_READY_MS,
   countdownCancelNotReadyReason,
-  onlineStartCountdownMs,
 } from "../online/onlineConstants";
+import {
+  onlineReadyDeadlineMs,
+  onlineReadyGateAutoReadyMs,
+  onlineStartCountdownMs,
+} from "../online/onlineTiming";
 import {
   enqueueOnlineMatchResult,
   type OnlineMatchPlayerResult,
@@ -220,6 +224,18 @@ export class OnlineRoom extends LobbyRoom {
       }
       this.keepMatchLock();
     }
+  }
+
+  /** Snapshot of online timers still armed. Used by soak tests after dispose. */
+  inspectTimerLeaks(): string[] {
+    const leaks: string[] = [];
+    if (this.startCountdownTimer) leaks.push("startCountdownTimer");
+    if (this.readyDeadlineTimers.size > 0) leaks.push("readyDeadlineTimers");
+    if (this.readyGateTimer) leaks.push("readyGateTimer");
+    if (this.gameLoopInterval) leaks.push("gameLoopInterval");
+    const delayed = (this.clock as unknown as { delayed?: unknown[] }).delayed;
+    if (Array.isArray(delayed) && delayed.length > 0) leaks.push(`clock:${delayed.length}`);
+    return leaks;
   }
 
   onDispose() {
@@ -629,12 +645,13 @@ export class OnlineRoom extends LobbyRoom {
     this.clearReadyDeadline(player.id);
     const generation = (this.readyDeadlineGeneration.get(player.id) ?? 0) + 1;
     this.readyDeadlineGeneration.set(player.id, generation);
-    player.readyDeadlineAt = Date.now() + ONLINE_READY_DEADLINE_MS;
+    const deadlineMs = onlineReadyDeadlineMs();
+    player.readyDeadlineAt = Date.now() + deadlineMs;
     const timer = this.clock.setTimeout(() => {
       if (this.readyDeadlineGeneration.get(player.id) !== generation) return;
       this.readyDeadlineTimers.delete(player.id);
       this.kickIdlePlayer(player.id);
-    }, ONLINE_READY_DEADLINE_MS);
+    }, deadlineMs);
     this.readyDeadlineTimers.set(player.id, timer);
   }
 
@@ -842,7 +859,7 @@ export class OnlineRoom extends LobbyRoom {
       if (generation !== this.readyGateGeneration) return;
       this.readyGateTimer = null;
       this.autoReadyInMatchGate();
-    }, ONLINE_READY_GATE_AUTO_READY_MS);
+    }, onlineReadyGateAutoReadyMs());
   }
 
   private clearReadyGateTimer(): void {
