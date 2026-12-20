@@ -20,6 +20,8 @@ import {
   type ModerationStore,
   type ModerationStoreDeps,
 } from "./moderationStore";
+import { getRegisteredSession } from "./onlineSessionRegistry";
+import { logOnlineEvent } from "./onlineLogger";
 
 export interface ModerationHttpDeps extends ModerationStoreDeps, OnlineHttpAuthDeps {
   now?: () => number;
@@ -40,6 +42,7 @@ export async function handleCreateReport(
     note?: unknown;
     reporterId?: unknown;
     userId?: unknown;
+    roomId?: unknown;
   };
 
   let reportedUserId: string;
@@ -107,6 +110,13 @@ export async function handleCreateReport(
       createdAt,
     });
     await maybeApplyReportCooldown(store, reportedUserId, deps.now?.() ?? Date.now());
+    logOnlineEvent({
+      event: "report_sent",
+      roomId: reportRoomId(auth.userId, body.roomId),
+      userId: auth.userId,
+      matchId,
+      reason: body.reason,
+    });
     res.status(201).json({
       reportedUserId,
       reason: body.reason,
@@ -219,6 +229,14 @@ async function maybeApplyReportCooldown(
   if (reporters.size >= REPORT_COOLDOWN_DISTINCT_REPORTERS) {
     applyReportCooldown(reportedUserId, nowMs);
   }
+}
+
+function reportRoomId(userId: string, bodyRoomId: unknown): string | null {
+  const sessionRoomId = getRegisteredSession(userId)?.roomId?.trim();
+  if (sessionRoomId) return sessionRoomId;
+  if (typeof bodyRoomId !== "string") return null;
+  const trimmed = bodyRoomId.trim();
+  return trimmed || null;
 }
 
 function writeStoreError(res: Response, error: unknown): void {
