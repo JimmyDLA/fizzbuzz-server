@@ -23,6 +23,8 @@ import {
   handleListBlocks,
   type ModerationHttpDeps,
 } from "./online/moderationHttp";
+import { handleDeleteAccount, type AccountHttpDeps } from "./online/accountHttp";
+import { renderAccountDeletionHtml, renderPrivacyPolicyHtml } from "./online/publicPages";
 
 export interface HealthStatus {
   status: "ok" | "shutting_down";
@@ -46,6 +48,7 @@ export interface CreateHttpAppOptions {
   env?: NodeJS.ProcessEnv;
   displayNameAdmin?: DisplayNameAdminDeps;
   moderation?: ModerationHttpDeps;
+  accountDeletion?: AccountHttpDeps;
 }
 
 async function emptyRoomStats(): Promise<{ rooms: number; players: number }> {
@@ -70,7 +73,8 @@ function isPresenceResult(
 /**
  * HTTP app shared with the Colyseus websocket server. Game rooms stay on the
  * websocket upgrade and are not mounted here. Authentication is handled by
- * Supabase Auth, not by this process.
+ * Supabase Auth, not by this process. Public `/privacy` and `/account-deletion`
+ * pages are served here for store listings.
  */
 export function createHttpApp(options: CreateHttpAppOptions = {}): express.Express {
   const app = express();
@@ -82,9 +86,22 @@ export function createHttpApp(options: CreateHttpAppOptions = {}): express.Expre
   const env = options.env ?? process.env;
   const displayNameAdmin = options.displayNameAdmin ?? { env };
   const moderation = options.moderation ?? { env };
+  const accountDeletion = options.accountDeletion ?? { env };
 
   app.use(cors());
   app.use(express.json());
+
+  app.get("/privacy", (_req, res) => {
+    res.status(200).type("html").send(renderPrivacyPolicyHtml(env));
+  });
+
+  app.get("/account-deletion", (_req, res) => {
+    res.status(200).type("html").send(renderAccountDeletionHtml(env));
+  });
+
+  app.delete("/api/account", async (req, res) => {
+    await handleDeleteAccount(req, res, accountDeletion);
+  });
 
   app.get("/health", async (_req, res) => {
     const shuttingDown = isShuttingDown();

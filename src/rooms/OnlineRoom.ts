@@ -248,6 +248,26 @@ export class OnlineRoom extends LobbyRoom {
     return [...new Set([...this.onlineSeats.values()].map((seat) => seat.userId))];
   }
 
+  /**
+   * Drop a signed-in player immediately so account deletion does not wait
+   * for reconnect grace. Returns true when a matching seat was found.
+   */
+  kickOnlineUserForAccountDeletion(userId: string): boolean {
+    const trimmed = userId.trim();
+    if (!trimmed) return false;
+    let kicked = false;
+    for (const seat of this.onlineSeats.values()) {
+      if (seat.userId !== trimmed) continue;
+      try {
+        seat.client.leave(CloseCode.CONSENTED);
+      } catch {
+        // The socket may already be gone; still treat the seat as kicked.
+      }
+      kicked = true;
+    }
+    return kicked;
+  }
+
   onDispose() {
     this.clearStartCountdownTimer();
     this.clearAllReadyDeadlines();

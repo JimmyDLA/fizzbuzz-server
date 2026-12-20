@@ -163,6 +163,42 @@ export function extractOnlineAccessToken(request: OnlineJoinAuthRequest): string
 }
 
 /**
+ * Verify a Supabase access token and return the signed-in user id.
+ * Used by account deletion so a missing profile, blocked display name, or
+ * active ban cannot trap the player in the account. Never trusts a
+ * client-supplied user id. Guest / anonymous tokens are rejected.
+ */
+export async function verifyOnlineJwtUserId(
+  request: OnlineJoinAuthRequest,
+  deps: OnlineAuthDeps = {},
+): Promise<string> {
+  const token = extractOnlineAccessToken(request);
+  if (!token) {
+    throw new OnlineAuthError(OnlineAuthErrorCode.AUTH_REQUIRED, ONLINE_AUTH_SIGN_IN_MESSAGE);
+  }
+
+  const env = deps.env ?? process.env;
+
+  if (isOnlineTestToken(token)) {
+    if (!isOnlineTestAuthEnabled(env)) {
+      throw new OnlineAuthError(OnlineAuthErrorCode.AUTH_INVALID, ONLINE_AUTH_SIGN_IN_MESSAGE);
+    }
+    const auth = await verifyOnlineTestJoinAuth(token, env);
+    return auth.userId;
+  }
+
+  const claims = await verifySupabaseAccessToken(token, env, deps);
+  const userId = readNonEmptyString(claims.sub);
+  if (!userId) {
+    throw new OnlineAuthError(OnlineAuthErrorCode.AUTH_INVALID, ONLINE_AUTH_SIGN_IN_MESSAGE);
+  }
+  if (isAnonymousGuest(claims)) {
+    throw new OnlineAuthError(OnlineAuthErrorCode.AUTH_INVALID, ONLINE_AUTH_SIGN_IN_MESSAGE);
+  }
+  return userId;
+}
+
+/**
  * Verify a Supabase access token for an online-room join and load the
  * server-side profile. Never trusts client-supplied name or user id.
  */

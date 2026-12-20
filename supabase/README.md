@@ -12,6 +12,8 @@ Online play stores profiles, friendships, stats, matches, reports, blocks, and b
 
 `migrations/20261220000002_reports_blocks_moderation.sql` aligns `reports` with the ON-16 API (`offensive_name` / `cheating` / `harassment` / `other`, nullable `note` capped at 500 characters, index on `(reported_user_id, created_at DESC)`), adds `blocks` with cascade deletes, and keeps the ON-8 `bans` lookup index. Apply this file to the dev Supabase project before merging report/block endpoints. Review steps live in `docs/moderation-runbook.md`.
 
+`migrations/20261220000003_account_deletion_anonymize.sql` keeps shared match history when an account is deleted. `match_players.user_id` becomes nullable with `ON DELETE SET NULL`, a surrogate `id` primary key replaces `(match_id, user_id)`, and `display_name` is snapshotted so a deleted player shows as `Deleted player`. The service-role RPC `delete_account_owned_data` anonymizes those rows and removes the caller's profile, stats, reports sent, blocks, friendships, and bans. Apply this file to the dev Supabase project before merging `DELETE /api/account`.
+
 ## Push with the Supabase CLI
 
 1. Install the [Supabase CLI](https://supabase.com/docs/guides/cli).
@@ -44,5 +46,7 @@ Copy `.env.example` to `.env` and fill in:
 - `SUPABASE_SERVICE_ROLE_KEY`
 - `SUPABASE_JWKS_URL`
 - `ADMIN_API_KEY` (moderator display-name reset)
+- `SUPPORT_EMAIL` (optional; shown on `/privacy` and `/account-deletion`)
+- `APPLE_CLIENT_ID`, `APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY` (optional Apple token revocation on account deletion)
 
-The service role key bypasses RLS and must stay on the server. Clients use the anon key plus the signed-in user's JWT.
+The service role key bypasses RLS and must stay on the server. Clients use the anon key plus the signed-in user's JWT. Account deletion uses the service role to call `delete_account_owned_data` and the Auth admin delete-user API.
