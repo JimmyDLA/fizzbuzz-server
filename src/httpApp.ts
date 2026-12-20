@@ -1,6 +1,15 @@
 import cors from "cors";
 import express from "express";
 import { validateDisplayName } from "./online/displayName";
+import {
+  DisplayNameAdminError,
+  adminApiKeyMatches,
+  extractBearerToken,
+  forceResetDisplayName,
+  isUserId,
+  readAdminApiKey,
+  type DisplayNameAdminDeps,
+} from "./online/displayNameAdmin";
 import type { RoomStatsProvider } from "./roomStats";
 
 export interface HealthStatus {
@@ -16,6 +25,8 @@ export interface CreateHttpAppOptions {
   isShuttingDown?: () => boolean;
   startedAt?: number;
   now?: () => number;
+  env?: NodeJS.ProcessEnv;
+  displayNameAdmin?: DisplayNameAdminDeps;
 }
 
 async function emptyRoomStats(): Promise<{ rooms: number; players: number }> {
@@ -33,6 +44,8 @@ export function createHttpApp(options: CreateHttpAppOptions = {}): express.Expre
   const now = options.now ?? Date.now;
   const getRoomStats = options.getRoomStats ?? emptyRoomStats;
   const isShuttingDown = options.isShuttingDown ?? (() => false);
+  const env = options.env ?? process.env;
+  const displayNameAdmin = options.displayNameAdmin ?? { env };
 
   app.use(cors());
   app.use(express.json());
@@ -75,6 +88,51 @@ export function createHttpApp(options: CreateHttpAppOptions = {}): express.Expre
       code: result.code,
       message: result.message,
     });
+  });
+
+  app.post("/api/admin/display-names/reset", async (req, res) => {
+    const expectedKey = readAdminApiKey(env);
+    if (!expectedKey) {
+      res.status(503).json({
+        error: "ADMIN_NOT_CONFIGURED",
+        message: "Admin API is not configured",
+      });
+      return;
+    }
+
+    const provided = extractBearerToken(
+      typeof req.headers.authorization === "string" ? req.headers.authorization : undefined,
+    );
+    if (!adminApiKeyMatches(provided, expectedKey)) {
+      res.status(401).json({
+        error: "ADMIN_AUTH_REQUIRED",
+        message: "Admin authorization is required",
+      });
+      return;
+    }
+
+    const userId = (req.body as { userId?: unknown } | undefined)?.userId;
+    if (!isUserId(userId)) {
+      res.status(400).json({
+        error: "INVALID_USER_ID",
+        message: "A valid user id is required",
+      });
+      return;
+    }
+
+    try {
+      const result = await forceResetDisplayName(userId, displayNameAdmin);
+      res.status(200).json(result);
+    } catch (error) {
+      if (error instanceof DisplayNameAdminError) {
+        res.status(error.status).json({ error: error.code, message: error.message });
+        return;
+      }
+      res.status(500).json({
+        error: "RESET_FAILED",
+        message: "Could not reset that display name",
+      });
+    }
   });
 
   return app;

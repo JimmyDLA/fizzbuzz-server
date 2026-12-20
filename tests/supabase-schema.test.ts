@@ -9,6 +9,11 @@ const DISPLAY_NAME_MIGRATION_PATH = path.join(
   "migrations",
   "20261219000002_display_name_cooldown.sql",
 );
+const DISPLAY_NAME_RESET_MIGRATION_PATH = path.join(
+  "supabase",
+  "migrations",
+  "20261220000001_display_name_moderator_reset.sql",
+);
 const ENV_EXAMPLE_PATH = ".env.example";
 
 const TABLES = [
@@ -188,6 +193,16 @@ describe("supabase display name cooldown migration", () => {
   });
 });
 
+describe("supabase display name moderator reset migration", () => {
+  it("lets a service-role reset clear confirmation and the cooldown", async () => {
+    const sql = await readFile(DISPLAY_NAME_RESET_MIGRATION_PATH, "utf8");
+    assert.match(sql, /CREATE OR REPLACE FUNCTION public\.enforce_profile_display_name\(\)/);
+    assert.match(sql, /actor IS NULL AND NEW\.display_name_confirmed IS FALSE/);
+    assert.match(sql, /display name confirmation cannot be cleared/);
+    assert.match(sql, /\(SELECT auth\.uid\(\)\)/);
+  });
+});
+
 describe(".env.example supabase keys", () => {
   it("includes empty Supabase keys without dropping existing vars", async () => {
     const example = await readFile(ENV_EXAMPLE_PATH, "utf8");
@@ -196,6 +211,7 @@ describe(".env.example supabase keys", () => {
       "SUPABASE_ANON_KEY",
       "SUPABASE_SERVICE_ROLE_KEY",
       "SUPABASE_JWKS_URL",
+      "ADMIN_API_KEY",
     ]) {
       assert.match(example, new RegExp(String.raw`^${key}=$`, "m"));
     }

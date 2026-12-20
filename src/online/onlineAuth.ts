@@ -5,9 +5,14 @@ import {
   type JWTPayload,
   type JWTVerifyGetKey,
 } from "jose";
+import { isDisplayNameAllowed } from "./displayNameFilter";
 
 /** User-facing copy for missing, expired, or otherwise unusable online credentials. */
 export const ONLINE_AUTH_SIGN_IN_MESSAGE = "Please sign in again";
+
+/** Shown when a saved profile name fails the current blocklist on join. */
+export const DISPLAY_NAME_NOT_ALLOWED_JOIN_MESSAGE =
+  "That display name isn't allowed. Please pick a new display name.";
 
 export const OnlineAuthErrorCode = {
   AUTH_REQUIRED: "AUTH_REQUIRED",
@@ -15,6 +20,7 @@ export const OnlineAuthErrorCode = {
   AUTH_INVALID: "AUTH_INVALID",
   USER_BANNED: "USER_BANNED",
   REQUEUE_COOLDOWN: "REQUEUE_COOLDOWN",
+  DISPLAY_NAME_NOT_ALLOWED: "DISPLAY_NAME_NOT_ALLOWED",
 } as const;
 
 export type OnlineAuthErrorCode = (typeof OnlineAuthErrorCode)[keyof typeof OnlineAuthErrorCode];
@@ -41,7 +47,7 @@ export class OnlineAuthError extends Error {
 }
 
 function defaultAuthStatus(code: OnlineAuthErrorCode): number {
-  if (code === "USER_BANNED") return 403;
+  if (code === "USER_BANNED" || code === "DISPLAY_NAME_NOT_ALLOWED") return 403;
   if (code === "REQUEUE_COOLDOWN") return 429;
   return 401;
 }
@@ -179,6 +185,14 @@ export async function verifyOnlineJoinAuth(
   const ban = await lookupActiveBan(userId, env, deps, nowMs);
   if (ban) {
     throw new OnlineAuthError(OnlineAuthErrorCode.USER_BANNED, formatBanMessage(ban), 403);
+  }
+
+  if (!isDisplayNameAllowed(profile.displayName)) {
+    throw new OnlineAuthError(
+      OnlineAuthErrorCode.DISPLAY_NAME_NOT_ALLOWED,
+      DISPLAY_NAME_NOT_ALLOWED_JOIN_MESSAGE,
+      403,
+    );
   }
 
   return { userId: profile.userId, displayName: profile.displayName };
