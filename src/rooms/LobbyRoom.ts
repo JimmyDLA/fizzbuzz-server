@@ -241,6 +241,9 @@ export class LobbyRoom extends Room {
       if (canReady && message?.isReady === true && blocksOnFloor && !this.hasEnoughPlayersToStart()) {
         client.send(LOBBY_ERROR_EVENT, notEnoughPlayersError(this.minConnectedPlayers));
       }
+      if (canReady) {
+        this.onPlayerReadyToggled(player, message?.isReady === true);
+      }
       // Remember the press, but do not leave the phase until the extra card is gone.
       if (this.handBlocksActions(player)) return;
       this.checkAllReady();
@@ -885,6 +888,45 @@ export class LobbyRoom extends Room {
   protected onMatchStarted(): void {}
 
   /**
+   * Party rooms ignore ready-up countdown hooks. Online rooms cancel or start
+   * the countdown from these.
+   */
+  protected onPlayerReadyToggled(_player: Player, _isReady: boolean): void {}
+
+  /** Online rooms evaluate the ready-up countdown instead of starting immediately. */
+  protected evaluateOnlineReadyUp(): void {}
+
+  /**
+   * Leave the waiting lobby for chart. Shared by party start and the online
+   * countdown completing.
+   */
+  protected beginMatchFromLobby(): void {
+    // The lobby screen paints these indicators until its navigation effect
+    // runs. Clearing isReady in the same patch flashes every one yellow.
+    // Send the phase change while everyone is still ready, then clear for
+    // the chart ready check. Restart the patch interval so that clear
+    // cannot go out on a tick that is already due.
+    this.lobbyStartPatch = true;
+    try {
+      this.state.phase = "chart";
+      this.state.startsAt = 0;
+      this.state.isBettingRound = this.roundIsBetting(upcomingRoundNumber(this.state.roundCount));
+      this.state.wheelLanded = false;
+      this.broadcastPatch();
+    } finally {
+      this.lobbyStartPatch = false;
+    }
+    this.clearReadyFlags();
+    // setInterval does not fire early, but the current one may already be due.
+    // Restarting it keeps the ready clear off the phase-change packet.
+    const patchRate = this.patchRate;
+    if (typeof patchRate === "number" && patchRate > 0) {
+      this.patchRate = patchRate;
+    }
+    this.onMatchStarted();
+  }
+
+  /**
    * Called when a start is cancelled before gameplay, or the room returns to lobby.
    * Online rooms unlock here so the pool can fill again.
    */
@@ -1326,7 +1368,12 @@ export class LobbyRoom extends Room {
     // The lobby start patch still has everyone ready. Do not spin the wheel from that tick.
     if (this.lobbyStartPatch) return;
     if (this.matchOver) return;
-    if (this.clients.length < 1) return;
+    if (this.clients.length < 1) {
+      if (this.isOnlineRoom() && this.state.phase === "lobby") {
+        this.evaluateOnlineReadyUp();
+      }
+      return;
+    }
     let allReady = true;
 
     if (this.state.phase === "wheel" || this.state.phase === "resolution") {
@@ -1358,33 +1405,17 @@ export class LobbyRoom extends Room {
       if (connectedCount === 0) allReady = false;
     }
 
+    if (this.isOnlineRoom() && this.state.phase === "lobby") {
+      this.evaluateOnlineReadyUp();
+      return;
+    }
+
     if (allReady) {
       if (this.state.phase === "lobby") {
         if (!this.hasEnoughPlayersToStart()) {
           return;
         }
-        // The lobby screen paints these indicators until its navigation effect
-        // runs. Clearing isReady in the same patch flashes every one yellow.
-        // Send the phase change while everyone is still ready, then clear for
-        // the chart ready check. Restart the patch interval so that clear
-        // cannot go out on a tick that is already due.
-        this.lobbyStartPatch = true;
-        try {
-          this.state.phase = "chart";
-          this.state.isBettingRound = this.roundIsBetting(upcomingRoundNumber(this.state.roundCount));
-          this.state.wheelLanded = false;
-          this.broadcastPatch();
-        } finally {
-          this.lobbyStartPatch = false;
-        }
-        this.clearReadyFlags();
-        // setInterval does not fire early, but the current one may already be due.
-        // Restarting it keeps the ready clear off the phase-change packet.
-        const patchRate = this.patchRate;
-        if (typeof patchRate === "number" && patchRate > 0) {
-          this.patchRate = patchRate;
-        }
-        this.onMatchStarted();
+        this.beginMatchFromLobby();
       } else if (this.state.phase === "chart") {
         // No timer and no host override. A card play in flight keeps the Wild Card window.
         // roundCount does not change here. The round this spin plays is roundCount + 1.

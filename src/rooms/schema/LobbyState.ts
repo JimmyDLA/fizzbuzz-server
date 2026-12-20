@@ -172,4 +172,11 @@ export class LobbyState extends Schema {
    * The Game Over footer reads this if the `players` map is not available.
    */
   @type("string") hostPlayerId: string = "";
+  /**
+   * Epoch ms when an online ready-up countdown will start the match.
+   * `0` when no countdown is running. Party rooms leave this at 0.
+   * Appended after every field current app builds already decode, so those
+   * schema indexes stay the same.
+   */
+  @type("number") startsAt: number = 0;
 }

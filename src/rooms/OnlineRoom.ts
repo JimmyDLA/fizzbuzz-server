@@ -10,11 +10,25 @@ import {
   type OnlineJoinAuthRequest,
 } from "../online/onlineAuth";
 import { registerSession, unregisterSession } from "../online/onlineSessionRegistry";
+import {
+  COUNTDOWN_CANCELLED_EVENT,
+  COUNTDOWN_CANCEL_NEW_PLAYER,
+  COUNTDOWN_CANCEL_WAITING_FOR_PLAYERS,
+  MIN_ONLINE_CONNECTED_PLAYERS,
+  countdownCancelNotReadyReason,
+  onlineStartCountdownMs,
+} from "../online/onlineConstants";
 
 /** Random online matches always run 10 rounds. */
 export const ONLINE_TOTAL_ROUNDS = DEFAULT_TOTAL_ROUNDS;
 /** Online rooms start at 3 connected players. */
-export const MIN_ONLINE_CONNECTED_PLAYERS = 3;
+export { MIN_ONLINE_CONNECTED_PLAYERS };
+export {
+  COUNTDOWN_CANCELLED_EVENT,
+  MAX_ONLINE_PLAYERS,
+  ONLINE_FULL_ROOM_COUNTDOWN_MS,
+  ONLINE_START_COUNTDOWN_MS,
+} from "../online/onlineConstants";
 export const ONLINE_ROOM_NAME = "online";
 
 type OnlineJoinAuthFn = (request: OnlineJoinAuthRequest) => Promise<OnlineJoinAuth>;
@@ -37,6 +51,9 @@ export class OnlineRoom extends LobbyRoom {
   private onlineSeats = new Map<string, { userId: string; client: Client }>();
   /** True from lobby→chart until a cancelled start or a return to lobby. */
   private matchLocked = false;
+  private startCountdownTimer: { clear(): void } | null = null;
+  /** Bumped on every start or cancel so a stale timeout cannot begin the match. */
+  private startCountdownGeneration = 0;
 
   protected get minConnectedPlayers(): number {
     return MIN_ONLINE_CONNECTED_PLAYERS;
@@ -66,8 +83,10 @@ export class OnlineRoom extends LobbyRoom {
   async onCreate(options: any) {
     this.autoDispose = true;
     this.maxClients = MAX_ROOM_PLAYERS;
-    await super.onCreate(options);
+    const created = super.onCreate(options);
     this.state.totalRounds = ONLINE_TOTAL_ROUNDS;
+    this.state.startsAt = 0;
+    await created;
   }
 
   protected playerDisplayName(client: Client, _options: any): string {
@@ -85,6 +104,9 @@ export class OnlineRoom extends LobbyRoom {
     if (!auth?.userId) {
       throw new ServerError(401, "AUTH_REQUIRED: Please sign in again");
     }
+    if (this.state?.phase === "lobby" && this.isStartCountdownRunning()) {
+      this.cancelStartCountdown(COUNTDOWN_CANCEL_NEW_PLAYER);
+    }
     super.onJoin(client, options);
     this.onlineSeats.set(client.sessionId, { userId: auth.userId, client });
     registerSession(auth.userId, client, this.roomId);
@@ -101,6 +123,8 @@ export class OnlineRoom extends LobbyRoom {
   }
 
   onDispose() {
+    this.clearStartCountdownTimer();
+    if (this.state) this.state.startsAt = 0;
     for (const seat of this.onlineSeats.values()) {
       unregisterSession(seat.userId, seat.client);
     }
@@ -112,12 +136,45 @@ export class OnlineRoom extends LobbyRoom {
     super.onDispose();
   }
 
+  protected onPlayerReadyToggled(player: Player, isReady: boolean): void {
+    if (isReady) return;
+    if (this.state?.phase !== "lobby") return;
+    if (!this.isStartCountdownRunning()) return;
+    this.cancelStartCountdown(countdownCancelNotReadyReason(player.name));
+  }
+
+  protected evaluateOnlineReadyUp(): void {
+    if (!this.state || this.state.phase !== "lobby" || this.matchLocked) {
+      if (this.isStartCountdownRunning()) {
+        this.cancelStartCountdown(COUNTDOWN_CANCEL_WAITING_FOR_PLAYERS);
+      }
+      return;
+    }
+
+    if (this.canBeginStartCountdown()) {
+      if (!this.isStartCountdownRunning()) {
+        this.beginStartCountdown();
+      }
+      return;
+    }
+
+    if (!this.isStartCountdownRunning()) return;
+
+    // Join and un-ready cancel with their own reasons before this runs.
+    // A leave that drops the room under 3, or any other lost start gate, lands here.
+    this.cancelStartCountdown(COUNTDOWN_CANCEL_WAITING_FOR_PLAYERS);
+  }
+
   protected onMatchStarted(): void {
+    this.clearStartCountdownTimer();
+    if (this.state) this.state.startsAt = 0;
     this.matchLocked = true;
     this.persistLock();
   }
 
   protected onMatchStartCancelled(): void {
+    this.clearStartCountdownTimer();
+    if (this.state) this.state.startsAt = 0;
     this.matchLocked = false;
     this.persistUnlock();
   }
@@ -130,8 +187,7 @@ export class OnlineRoom extends LobbyRoom {
 
   /**
    * Cancel a start that has not reached gameplay. Unlocks the room so
-   * `joinOrCreate("online")` can fill it again. ON-11 can call this if a
-   * ready-up countdown is aborted.
+   * `joinOrCreate("online")` can fill it again.
    */
   cancelMatchStart(): void {
     if (!this.matchLocked) return;
@@ -150,11 +206,68 @@ export class OnlineRoom extends LobbyRoom {
       this.state.selectedPlayers.clear();
       this.state.wheelLanded = false;
       this.state.timer = 0;
+      this.state.startsAt = 0;
       this.state.players.forEach((player) => {
         player.isReady = false;
       });
     }
     this.onMatchStartCancelled();
+  }
+
+  private canBeginStartCountdown(): boolean {
+    const snapshot = this.connectedReadySnapshot();
+    return snapshot.connectedCount >= MIN_ONLINE_CONNECTED_PLAYERS && snapshot.allReady;
+  }
+
+  private connectedReadySnapshot(): { connectedCount: number; allReady: boolean } {
+    let connectedCount = 0;
+    let allReady = true;
+    this.state.players.forEach((player) => {
+      if (!player.isConnected) return;
+      connectedCount += 1;
+      if (!player.isReady || player.pendingDiscard) allReady = false;
+    });
+    if (connectedCount === 0) allReady = false;
+    return { connectedCount, allReady };
+  }
+
+  private isStartCountdownRunning(): boolean {
+    return this.startCountdownTimer !== null || (this.state?.startsAt ?? 0) > 0;
+  }
+
+  private beginStartCountdown(): void {
+    const { connectedCount } = this.connectedReadySnapshot();
+    const durationMs = onlineStartCountdownMs(connectedCount);
+    this.clearStartCountdownTimer();
+    const generation = ++this.startCountdownGeneration;
+    this.state.startsAt = Date.now() + durationMs;
+    this.startCountdownTimer = this.clock.setTimeout(() => {
+      if (generation !== this.startCountdownGeneration) return;
+      this.completeStartCountdown();
+    }, durationMs);
+  }
+
+  private completeStartCountdown(): void {
+    this.startCountdownTimer = null;
+    if (this.state) this.state.startsAt = 0;
+    if (!this.state || this.state.phase !== "lobby" || this.matchLocked) return;
+    if (!this.canBeginStartCountdown()) return;
+    void this.lock().catch(() => undefined);
+    this.beginMatchFromLobby();
+  }
+
+  private cancelStartCountdown(reason: string): void {
+    if (!this.isStartCountdownRunning()) return;
+    this.clearStartCountdownTimer();
+    this.startCountdownGeneration += 1;
+    if (this.state) this.state.startsAt = 0;
+    this.broadcast(COUNTDOWN_CANCELLED_EVENT, { reason });
+  }
+
+  private clearStartCountdownTimer(): void {
+    if (!this.startCountdownTimer) return;
+    this.startCountdownTimer.clear();
+    this.startCountdownTimer = null;
   }
 
   private persistLock(): void {

@@ -56,6 +56,17 @@ function bootOnlineRoom(): OnlineRoom {
   return room;
 }
 
+function advanceClock(room: OnlineRoom, ms: number): void {
+  const clock = room.clock as unknown as { now: () => number; currentTime: number; tick: () => void };
+  const target = clock.currentTime + ms;
+  clock.now = () => target;
+  clock.tick();
+}
+
+function finishOnlineCountdown(room: OnlineRoom, ms = 5000): void {
+  advanceClock(room, ms);
+}
+
 function bootPartyRoom(): LobbyRoom {
   const room = new LobbyRoom();
   room.broadcast = (() => undefined) as LobbyRoom["broadcast"];
@@ -129,8 +140,12 @@ describe("online room rules", () => {
     emit(online, "ready", first, { isReady: true });
     emit(online, "ready", second, { isReady: true });
     emit(online, "ready", third, { isReady: true });
+    assert.equal(online.state.phase, "lobby");
+    assert.ok(online.state.startsAt > 0);
+    finishOnlineCountdown(online);
     assert.equal(online.state.phase, "chart");
     assert.equal(online.locked, true);
+    assert.equal(online.state.startsAt, 0);
   });
 
   it("uses the verified display name and ignores a client-supplied name", () => {
@@ -216,6 +231,9 @@ describe("online room rules", () => {
       addOnlinePlayer(room, "p3", "Cal"),
     ];
     for (const player of players) emit(room, "ready", player, { isReady: true });
+    assert.equal(room.state.phase, "lobby");
+    assert.ok(room.state.startsAt > 0);
+    finishOnlineCountdown(room);
     assert.equal(room.state.phase, "chart");
     assert.equal(room.locked, true);
 
@@ -387,7 +405,8 @@ describe("online matchmaking pool", () => {
         player.isReady = true;
       });
       room().checkAllReady();
-      await waitFor(() => room().state.phase === "chart" && room().locked === true);
+      await waitFor(() => room().state.startsAt > 0);
+      await waitFor(() => room().state.phase === "chart" && room().locked === true, 8000);
 
       const listingLocked = await matchMaker.getRoomById(roomId);
       assert.equal(listingLocked.locked, true);
@@ -398,6 +417,11 @@ describe("online matchmaking pool", () => {
       const midMatch = await post(`/matchmake/joinById/${roomId}`, joinBody(60));
       assert.notEqual(midMatch.status, 200);
       assert.equal(midMatch.json.code, ErrorCode.MATCHMAKE_INVALID_ROOM_ID);
+
+      const expiredSeat = await post(`/matchmake/reconnect/${roomId}`, {
+        reconnectionToken: String(seats[2].reconnectionToken ?? "expired-seat"),
+      });
+      assert.notEqual(expiredSeat.status, 200);
 
       const poolJoin = await post(`/matchmake/joinOrCreate/${ONLINE_ROOM_NAME}`, joinBody(61));
       assert.equal(poolJoin.status, 200, JSON.stringify(poolJoin.json));
