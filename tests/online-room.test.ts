@@ -24,6 +24,7 @@ import {
   clearOnlineSessionRegistry,
   getRegisteredSession,
 } from "../src/online/onlineSessionRegistry";
+import { resetOnlineIdleCooldownForTests } from "../src/online/onlineIdleCooldown";
 import { Player } from "../src/rooms/schema/LobbyState";
 import { client as fakeClient } from "./helpers";
 
@@ -103,6 +104,7 @@ function emit(room: LobbyRoom | OnlineRoom, type: string, client: FakeClient, me
 describe("online room rules", () => {
   afterEach(() => {
     clearOnlineSessionRegistry();
+    resetOnlineIdleCooldownForTests();
     setOnlineJoinAuthForTests(null);
   });
 
@@ -279,12 +281,14 @@ describe("online matchmaking pool", () => {
   after(async () => {
     setOnlineJoinAuthForTests(null);
     clearOnlineSessionRegistry();
+    resetOnlineIdleCooldownForTests();
     await disposeLiveRooms();
     await server.gracefullyShutdown(false);
   });
 
   afterEach(async () => {
     clearOnlineSessionRegistry();
+    resetOnlineIdleCooldownForTests();
     await disposeLiveRooms();
   });
 

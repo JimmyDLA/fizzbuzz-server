@@ -65,6 +65,12 @@ export class Player extends Schema {
   /** Epoch ms when the server will discard the oldest card. 0 when not pending. */
   @type("number") pendingDiscardDeadline: number = 0;
   /**
+   * Epoch ms when this online player will be idle-kicked for not readying up.
+   * `0` when ready, paused, disconnected, or in-game. Party rooms leave this at 0.
+   * Appended after every field current app builds already decode.
+   */
+  @type("number") readyDeadlineAt: number = 0;
+  /**
    * Verified account id for online seat matching and rejoin.
    * Empty in party rooms. Not decorated, so party clients keep this Player schema.
    */

@@ -11,6 +11,7 @@ import { MAX_ROOM_PLAYERS } from "../src/rooms/connectedPlayers";
 import { LobbyRoom } from "../src/rooms/LobbyRoom";
 import { Player } from "../src/rooms/schema/LobbyState";
 import { clearOnlineSessionRegistry } from "../src/online/onlineSessionRegistry";
+import { resetOnlineIdleCooldownForTests } from "../src/online/onlineIdleCooldown";
 import { client as fakeClient } from "./helpers";
 
 interface FakeClient {
@@ -100,6 +101,7 @@ function seatReadyPlayers(room: OnlineRoom, count: number, prefix = "p"): FakeCl
 describe("online ready-up countdown", () => {
   afterEach(() => {
     clearOnlineSessionRegistry();
+    resetOnlineIdleCooldownForTests();
   });
 
   it("keeps party rooms on an immediate 2-player start and never sets startsAt", () => {
