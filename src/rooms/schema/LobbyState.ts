@@ -71,10 +71,11 @@ export class Player extends Schema {
    */
   @type("number") readyDeadlineAt: number = 0;
   /**
-   * Verified account id for online seat matching and rejoin.
-   * Empty in party rooms. Not decorated, so party clients keep this Player schema.
+   * Verified account id for online seat matching, rejoin, and Report & Block.
+   * Synced to clients. Empty in party rooms.
+   * Appended after every field current app builds already decode.
    */
-  userId: string = "";
+  @type("string") userId: string = "";
 }
 
 /** One seat on the end-of-match podium. `place` is 1, 2, or 3. Ties share a place. */
