@@ -1,6 +1,5 @@
 import cors from "cors";
 import express from "express";
-import { createAuthRouter } from "./auth/routes";
 import type { RoomStatsProvider } from "./roomStats";
 
 export interface HealthStatus {
@@ -23,8 +22,9 @@ async function emptyRoomStats(): Promise<{ rooms: number; players: number }> {
 }
 
 /**
- * HTTP app shared with the Colyseus websocket server. Auth routes are ordinary
- * Express handlers; game rooms stay on the websocket upgrade and are not mounted here.
+ * HTTP app shared with the Colyseus websocket server. Game rooms stay on the
+ * websocket upgrade and are not mounted here. Authentication is handled by
+ * Supabase Auth, not by this process.
  */
 export function createHttpApp(options: CreateHttpAppOptions = {}): express.Express {
   const app = express();
@@ -49,6 +49,5 @@ export function createHttpApp(options: CreateHttpAppOptions = {}): express.Expre
     res.status(shuttingDown ? 503 : 200).json(body);
   });
 
-  app.use("/auth", createAuthRouter());
   return app;
 }

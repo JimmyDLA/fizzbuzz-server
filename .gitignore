@@ -33,9 +33,6 @@ yarn-error.*
 # local env files
 .env*
 
-# local single-player auth store (AUTH_DATA_FILE)
-/data/
-
 # typescript
 *.tsbuildinfo
 

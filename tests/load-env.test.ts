@@ -22,41 +22,41 @@ async function writeEnv(contents: string): Promise<string> {
 describe(".env loader", () => {
   it("loads keys and ignores comments, blank lines, and an export prefix", async () => {
     const filePath = await writeEnv([
-      "# local auth settings",
+      "# local supabase settings",
       "",
-      "GOOGLE_CLIENT_IDS=ios-client,android-client",
-      "export APPLE_CLIENT_IDS=\"com.fizzbuzz.app\"",
-      "  AUTH_EMAIL_FROM='noreply@example.com'  ",
+      "SUPABASE_URL=https://example.supabase.co",
+      "export SUPABASE_ANON_KEY=\"anon-key\"",
+      "  SUPABASE_JWKS_URL='https://example.supabase.co/auth/v1/.well-known/jwks.json'  ",
       "",
     ].join("\n"));
     const env: NodeJS.ProcessEnv = {};
     loadEnv({ path: filePath, env });
-    assert.equal(env.GOOGLE_CLIENT_IDS, "ios-client,android-client");
-    assert.equal(env.APPLE_CLIENT_IDS, "com.fizzbuzz.app");
-    assert.equal(env.AUTH_EMAIL_FROM, "noreply@example.com");
+    assert.equal(env.SUPABASE_URL, "https://example.supabase.co");
+    assert.equal(env.SUPABASE_ANON_KEY, "anon-key");
+    assert.equal(env.SUPABASE_JWKS_URL, "https://example.supabase.co/auth/v1/.well-known/jwks.json");
   });
 
   it("keeps quoted values, including spaces, hashes, and escaped newlines", () => {
     const parsed = parseEnv([
-      "AUTH_RESET_URL_BASE=\"fizzbuzz://reset-password?next=1\"",
-      "SMTP_PASS='p@ss word #1'",
-      "AUTH_TOKEN_SECRET=\"line\\nbreak\"",
-      "SMTP_HOST=smtp.example.com # office relay",
+      "SUPABASE_URL=\"https://example.supabase.co?next=1\"",
+      "SUPABASE_ANON_KEY='anon key #1'",
+      "SUPABASE_SERVICE_ROLE_KEY=\"line\\nbreak\"",
+      "NODE_ENV=production # hosted",
     ].join("\n"));
     assert.deepEqual(parsed, [
-      ["AUTH_RESET_URL_BASE", "fizzbuzz://reset-password?next=1"],
-      ["SMTP_PASS", "p@ss word #1"],
-      ["AUTH_TOKEN_SECRET", "line\nbreak"],
-      ["SMTP_HOST", "smtp.example.com"],
+      ["SUPABASE_URL", "https://example.supabase.co?next=1"],
+      ["SUPABASE_ANON_KEY", "anon key #1"],
+      ["SUPABASE_SERVICE_ROLE_KEY", "line\nbreak"],
+      ["NODE_ENV", "production"],
     ]);
   });
 
   it("does not overwrite variables that are already set", async () => {
-    const filePath = await writeEnv("PORT=2567\nAUTH_TOKEN_SECRET=from-file\n");
-    const env: NodeJS.ProcessEnv = { PORT: "9999", AUTH_TOKEN_SECRET: "" };
+    const filePath = await writeEnv("PORT=2567\nSUPABASE_URL=from-file\n");
+    const env: NodeJS.ProcessEnv = { PORT: "9999", SUPABASE_URL: "" };
     loadEnv({ path: filePath, env });
     assert.equal(env.PORT, "9999");
-    assert.equal(env.AUTH_TOKEN_SECRET, "");
+    assert.equal(env.SUPABASE_URL, "");
   });
 
   it("ignores a missing .env file", () => {
