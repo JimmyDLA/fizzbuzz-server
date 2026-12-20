@@ -79,7 +79,7 @@ npm run build
 NODE_ENV=production npm run start:prod
 ```
 
-`PORT` (default `2567`), `NODE_ENV`, and `SHUTDOWN_GRACE_MS` (default `3000`) come from the environment. `GET /health` reports room and player counts and returns `503` once graceful shutdown starts. A container image is defined in `Dockerfile` for hosts such as Colyseus Cloud or Fly.io.
+`PORT` (default `2567`), `NODE_ENV`, and `SHUTDOWN_GRACE_MS` (default `3000`) come from the environment. `GET /health` reports room and player counts and returns `503` once graceful shutdown starts. `GET /privacy` and `GET /account-deletion` serve the public privacy policy and account-deletion pages. Signed-in players delete their account with `DELETE /api/account`. A container image is defined in `Dockerfile` for hosts such as Colyseus Cloud or Fly.io.
 
 ## Architecture Overview
 

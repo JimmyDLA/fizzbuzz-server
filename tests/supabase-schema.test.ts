@@ -24,6 +24,11 @@ const MODERATION_MIGRATION_PATH = path.join(
   "migrations",
   "20261220000002_reports_blocks_moderation.sql",
 );
+const ACCOUNT_DELETION_MIGRATION_PATH = path.join(
+  "supabase",
+  "migrations",
+  "20261220000003_account_deletion_anonymize.sql",
+);
 const ENV_EXAMPLE_PATH = ".env.example";
 
 const TABLES = [
@@ -319,6 +324,41 @@ describe("supabase reports, blocks, and bans moderation migration", () => {
   });
 });
 
+describe("supabase account deletion anonymize migration", () => {
+  it("exists at the versioned path", async () => {
+    const sql = await readFile(ACCOUNT_DELETION_MIGRATION_PATH, "utf8");
+    assert.ok(sql.length > 0);
+  });
+
+  it("makes match_players.user_id nullable with ON DELETE SET NULL", async () => {
+    const sql = await readFile(ACCOUNT_DELETION_MIGRATION_PATH, "utf8");
+    assert.match(sql, /ALTER COLUMN user_id DROP NOT NULL/);
+    assert.match(sql, /FOREIGN KEY \(user_id\) REFERENCES public\.profiles \(user_id\) ON DELETE SET NULL/);
+    assert.match(sql, /ADD COLUMN IF NOT EXISTS display_name text/);
+    assert.match(sql, /PRIMARY KEY \(id\)/);
+    assert.match(
+      sql,
+      /CREATE UNIQUE INDEX IF NOT EXISTS match_players_match_user_uidx[\s\S]*WHERE user_id IS NOT NULL/,
+    );
+    const initial = await readMigration();
+    assert.match(initial, /user_id uuid NOT NULL REFERENCES public\.profiles \(user_id\) ON DELETE CASCADE/);
+    assert.match(initial, /winner_user_id uuid REFERENCES public\.profiles \(user_id\) ON DELETE SET NULL/);
+  });
+
+  it("anonymizes shared match history and deletes owned rows in a service-role RPC", async () => {
+    const sql = await readFile(ACCOUNT_DELETION_MIGRATION_PATH, "utf8");
+    assert.match(sql, /CREATE OR REPLACE FUNCTION public\.delete_account_owned_data\(p_user_id uuid\)/);
+    assert.match(sql, /display_name = 'Deleted player'/);
+    assert.match(sql, /DELETE FROM public\.reports[\s\S]*reporter_id = p_user_id/);
+    assert.match(sql, /DELETE FROM public\.blocks/);
+    assert.match(sql, /DELETE FROM public\.stats/);
+    assert.match(sql, /DELETE FROM public\.profiles/);
+    assert.match(sql, /GRANT EXECUTE ON FUNCTION public\.delete_account_owned_data\(uuid\) TO service_role;/);
+    assert.match(sql, /REVOKE ALL ON FUNCTION public\.delete_account_owned_data\(uuid\) FROM authenticated;/);
+    assert.match(sql, /CREATE TRIGGER profiles_anonymize_match_history/);
+  });
+});
+
 describe(".env.example supabase keys", () => {
   it("includes empty Supabase keys without dropping existing vars", async () => {
     const example = await readFile(ENV_EXAMPLE_PATH, "utf8");
@@ -328,6 +368,11 @@ describe(".env.example supabase keys", () => {
       "SUPABASE_SERVICE_ROLE_KEY",
       "SUPABASE_JWKS_URL",
       "ADMIN_API_KEY",
+      "SUPPORT_EMAIL",
+      "APPLE_CLIENT_ID",
+      "APPLE_TEAM_ID",
+      "APPLE_KEY_ID",
+      "APPLE_PRIVATE_KEY",
     ]) {
       assert.match(example, new RegExp(String.raw`^${key}=$`, "m"));
     }
