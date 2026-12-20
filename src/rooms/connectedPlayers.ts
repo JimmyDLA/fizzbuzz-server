@@ -33,7 +33,11 @@ export function countConnectedPlayers(players: PlayerDirectory, onlyIds?: readon
   return connectedPlayerIds(players, onlyIds).length;
 }
 
-/** True when at least `MIN_CONNECTED_PLAYERS` connected players are available. */
-export function hasEnoughConnectedPlayers(players: PlayerDirectory, onlyIds?: readonly string[]): boolean {
-  return countConnectedPlayers(players, onlyIds) >= MIN_CONNECTED_PLAYERS;
+/** True when at least `minPlayers` connected players are available. Party rooms default to 2. */
+export function hasEnoughConnectedPlayers(
+  players: PlayerDirectory,
+  onlyIds?: readonly string[],
+  minPlayers: number = MIN_CONNECTED_PLAYERS,
+): boolean {
+  return countConnectedPlayers(players, onlyIds) >= minPlayers;
 }

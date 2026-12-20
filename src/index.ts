@@ -1,8 +1,7 @@
 import { Server } from "@colyseus/core";
 import { WebSocketTransport } from "@colyseus/ws-transport";
 import { createServer } from "http";
-import { LobbyRoom } from "./rooms/LobbyRoom";
-import { PracticeRoom } from "./rooms/PracticeRoom";
+import { registerGameRooms } from "./rooms/registerRooms";
 import { installLobbyFullRoomError } from "./rooms/lobbyErrors";
 import { createHttpApp } from "./httpApp";
 import { loadEnv } from "./loadEnv";
@@ -36,8 +35,7 @@ const gameServer = new Server({
   gracefullyShutdown: false,
 });
 
-gameServer.define("lobby", LobbyRoom);
-gameServer.define("practice_room", PracticeRoom);
+registerGameRooms(gameServer);
 
 gameServer.listen(runtime.port).then(() => {
   console.log(`[GameServer] Listening on Port: ${runtime.port}`);

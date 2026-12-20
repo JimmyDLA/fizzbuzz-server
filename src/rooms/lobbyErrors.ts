@@ -31,10 +31,10 @@ export function roomFullError(): LobbyErrorPayload {
   };
 }
 
-export function notEnoughPlayersError(): LobbyErrorPayload {
+export function notEnoughPlayersError(minPlayers = 2): LobbyErrorPayload {
   return {
     code: LobbyErrorCode.NOT_ENOUGH_PLAYERS,
-    message: "At least 2 players are required to start.",
+    message: `At least ${minPlayers} players are required to start.`,
   };
 }
 
