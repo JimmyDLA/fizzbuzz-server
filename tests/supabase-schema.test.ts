@@ -19,6 +19,11 @@ const DISPLAY_NAME_RESET_MIGRATION_PATH = path.join(
   "migrations",
   "20261220000001_display_name_moderator_reset.sql",
 );
+const MODERATION_MIGRATION_PATH = path.join(
+  "supabase",
+  "migrations",
+  "20261220000002_reports_blocks_moderation.sql",
+);
 const ENV_EXAMPLE_PATH = ".env.example";
 
 const TABLES = [
@@ -266,6 +271,51 @@ describe("supabase display name moderator reset migration", () => {
     assert.match(sql, /actor IS NULL AND NEW\.display_name_confirmed IS FALSE/);
     assert.match(sql, /display name confirmation cannot be cleared/);
     assert.match(sql, /\(SELECT auth\.uid\(\)\)/);
+  });
+});
+
+describe("supabase reports, blocks, and bans moderation migration", () => {
+  it("exists at the versioned path", async () => {
+    const sql = await readFile(MODERATION_MIGRATION_PATH, "utf8");
+    assert.ok(sql.length > 0);
+  });
+
+  it("aligns reports with ON-16 reasons, note, and the 24h lookup index", async () => {
+    const sql = await readFile(MODERATION_MIGRATION_PATH, "utf8");
+    assert.match(sql, /ADD COLUMN IF NOT EXISTS note text/);
+    assert.match(
+      sql,
+      /CHECK \(reason IN \('offensive_name', 'cheating', 'harassment', 'other'\)\)/,
+    );
+    assert.match(sql, /char_length\(note\) <= 500/);
+    assert.match(
+      sql,
+      /CREATE INDEX IF NOT EXISTS reports_reported_user_created_idx[\s\S]*reported_user_id, created_at DESC/,
+    );
+    const initial = await readMigration();
+    assert.match(initial, /reporter_id uuid NOT NULL REFERENCES public\.profiles \(user_id\) ON DELETE CASCADE/);
+    assert.match(initial, /reported_user_id uuid NOT NULL REFERENCES public\.profiles \(user_id\) ON DELETE CASCADE/);
+  });
+
+  it("creates blocks with uniqueness, no-self check, and cascade deletes", async () => {
+    const sql = await readFile(MODERATION_MIGRATION_PATH, "utf8");
+    assert.match(sql, /CREATE TABLE IF NOT EXISTS public\.blocks/);
+    assert.match(sql, /blocker_id uuid NOT NULL REFERENCES public\.profiles \(user_id\) ON DELETE CASCADE/);
+    assert.match(sql, /blocked_user_id uuid NOT NULL REFERENCES public\.profiles \(user_id\) ON DELETE CASCADE/);
+    assert.match(sql, /CONSTRAINT blocks_no_self CHECK \(blocker_id <> blocked_user_id\)/);
+    assert.match(sql, /PRIMARY KEY \(blocker_id, blocked_user_id\)/);
+    assert.match(sql, /ALTER TABLE public\.blocks ENABLE ROW LEVEL SECURITY/);
+    assert.match(sql, /\(SELECT auth\.uid\(\)\)/);
+  });
+
+  it("keeps the ON-8 bans lookup index", async () => {
+    const sql = await readFile(MODERATION_MIGRATION_PATH, "utf8");
+    assert.match(sql, /CREATE INDEX IF NOT EXISTS bans_active_user_expires_idx/);
+    const initial = await readMigration();
+    assert.match(initial, /CREATE TABLE public\.bans/);
+    assert.match(initial, /user_id uuid NOT NULL REFERENCES public\.profiles \(user_id\) ON DELETE CASCADE/);
+    assert.match(initial, /reason text NOT NULL/);
+    assert.match(initial, /expires_at timestamptz/);
   });
 });
 

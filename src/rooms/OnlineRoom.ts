@@ -23,6 +23,10 @@ import {
   recordIdleKick,
 } from "../online/onlineIdleCooldown";
 import {
+  formatReportCooldownMessage,
+  getReportCooldownSnapshot,
+} from "../online/reportCooldown";
+import {
   AFK_KICK_EVENT,
   COUNTDOWN_CANCELLED_EVENT,
   COUNTDOWN_CANCEL_NEW_PLAYER,
@@ -149,6 +153,7 @@ export class OnlineRoom extends LobbyRoom {
       });
       throttleJoinFromAuth({ accountId: auth.userId });
       this.rejectIfRequeueCooldown(auth.userId);
+      this.rejectIfReportCooldown(auth.userId);
       return auth;
     } catch (error) {
       if (error instanceof OnlineAuthError) {
@@ -236,6 +241,11 @@ export class OnlineRoom extends LobbyRoom {
     const delayed = (this.clock as unknown as { delayed?: unknown[] }).delayed;
     if (Array.isArray(delayed) && delayed.length > 0) leaks.push(`clock:${delayed.length}`);
     return leaks;
+  }
+
+  /** Signed-in user ids currently holding a seat, including reconnect grace. */
+  listOnlineUserIds(): string[] {
+    return [...new Set([...this.onlineSeats.values()].map((seat) => seat.userId))];
   }
 
   onDispose() {
@@ -534,6 +544,21 @@ export class OnlineRoom extends LobbyRoom {
       formatRequeueCooldownMessage(remainingMs),
       429,
       { remainingMs, cooldownUntil },
+    );
+  }
+
+  private rejectIfReportCooldown(userId: string): void {
+    const snapshot = getReportCooldownSnapshot(userId);
+    if (snapshot.remainingMs <= 0 || snapshot.cooldownUntil == null) return;
+    throw new OnlineAuthError(
+      OnlineAuthErrorCode.REPORT_COOLDOWN,
+      formatReportCooldownMessage(snapshot.remainingMs),
+      429,
+      {
+        remainingMs: snapshot.remainingMs,
+        cooldownUntil: snapshot.cooldownUntil,
+        retryAfterSec: snapshot.retryAfterSec,
+      },
     );
   }
 
@@ -934,10 +959,14 @@ function readOnlineAuth(client: Client): OnlineJoinAuth | undefined {
 }
 
 function formatOnlineAuthFailure(error: OnlineAuthError): string {
-  if (error.code === OnlineAuthErrorCode.REQUEUE_COOLDOWN) {
+  if (
+    error.code === OnlineAuthErrorCode.REQUEUE_COOLDOWN
+    || error.code === OnlineAuthErrorCode.REPORT_COOLDOWN
+  ) {
     const remainingMs = error.remainingMs ?? 0;
     const cooldownUntil = error.cooldownUntil ?? 0;
-    return `${error.code}: ${error.message} remainingMs=${remainingMs} cooldownUntil=${cooldownUntil}`;
+    const retryAfterSec = error.retryAfterSec ?? Math.max(0, Math.ceil(remainingMs / 1000));
+    return `${error.code}: ${error.message} remainingMs=${remainingMs} cooldownUntil=${cooldownUntil} retryAfterSec=${retryAfterSec}`;
   }
   return `${error.code}: ${error.message}`;
 }

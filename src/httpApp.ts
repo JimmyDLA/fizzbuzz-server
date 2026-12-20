@@ -16,6 +16,13 @@ import {
   type OnlinePresenceSnapshot,
 } from "./online/onlinePresence";
 import type { RoomStatsProvider } from "./roomStats";
+import {
+  handleCreateBlock,
+  handleCreateReport,
+  handleDeleteBlock,
+  handleListBlocks,
+  type ModerationHttpDeps,
+} from "./online/moderationHttp";
 
 export interface HealthStatus {
   status: "ok" | "shutting_down";
@@ -38,6 +45,7 @@ export interface CreateHttpAppOptions {
   now?: () => number;
   env?: NodeJS.ProcessEnv;
   displayNameAdmin?: DisplayNameAdminDeps;
+  moderation?: ModerationHttpDeps;
 }
 
 async function emptyRoomStats(): Promise<{ rooms: number; players: number }> {
@@ -73,6 +81,7 @@ export function createHttpApp(options: CreateHttpAppOptions = {}): express.Expre
   const isShuttingDown = options.isShuttingDown ?? (() => false);
   const env = options.env ?? process.env;
   const displayNameAdmin = options.displayNameAdmin ?? { env };
+  const moderation = options.moderation ?? { env };
 
   app.use(cors());
   app.use(express.json());
@@ -113,6 +122,22 @@ export function createHttpApp(options: CreateHttpAppOptions = {}): express.Expre
         message: "Online presence is temporarily unavailable",
       });
     }
+  });
+
+  app.post("/api/online/reports", async (req, res) => {
+    await handleCreateReport(req, res, moderation);
+  });
+
+  app.get("/api/online/blocks", async (req, res) => {
+    await handleListBlocks(req, res, moderation);
+  });
+
+  app.post("/api/online/blocks", async (req, res) => {
+    await handleCreateBlock(req, res, moderation);
+  });
+
+  app.delete("/api/online/blocks/:blockedUserId", async (req, res) => {
+    await handleDeleteBlock(req, res, moderation);
   });
 
   app.post("/api/display-name/validate", async (req, res) => {

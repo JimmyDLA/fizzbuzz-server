@@ -6,6 +6,9 @@ import { ONLINE_ROOM_NAME, OnlineRoom, setOnlineJoinAuthForTests } from "../src/
 import { clearOnlineSessionRegistry } from "../src/online/onlineSessionRegistry";
 import { resetOnlineIdleCooldownForTests } from "../src/online/onlineIdleCooldown";
 import { resetOnlineAuthForTests } from "../src/online/onlineAuth";
+import { resetModerationStoreForTests } from "../src/online/moderationStore";
+import { resetReportCooldownForTests } from "../src/online/reportCooldown";
+import { resetReportRateLimitForTests } from "../src/online/reportRateLimit";
 import { SimulatedPlayer, type SimulatedBehavior } from "../src/sim/simulatedPlayer";
 
 export interface FastOnlineTimers {
@@ -60,6 +63,9 @@ export async function startEphemeralOnlineServer(
   resetOnlineAuthForTests();
   clearOnlineSessionRegistry();
   resetOnlineIdleCooldownForTests();
+  resetModerationStoreForTests();
+  resetReportCooldownForTests();
+  resetReportRateLimitForTests();
 
   const server = new Server({
     greet: false,
@@ -85,6 +91,9 @@ export async function stopEphemeralOnlineServer(harness: EphemeralOnlineServer):
   clearOnlineSessionRegistry();
   resetOnlineIdleCooldownForTests();
   resetOnlineAuthForTests();
+  resetModerationStoreForTests();
+  resetReportCooldownForTests();
+  resetReportRateLimitForTests();
   setOnlineJoinAuthForTests(null);
   clearFastOnlineTimers();
 }

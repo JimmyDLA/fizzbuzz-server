@@ -1,6 +1,6 @@
 # Supabase schema
 
-Online play stores profiles, friendships, stats, matches, reports, and bans in Postgres. The first migration is `migrations/20261219000001_initial_online_schema.sql`. Row Level Security is enabled on every table in that file.
+Online play stores profiles, friendships, stats, matches, reports, blocks, and bans in Postgres. The first migration is `migrations/20261219000001_initial_online_schema.sql`. Row Level Security is enabled on every table in that file.
 
 `display_name` is indexed with `lower(display_name)` for friend search. Names are **not** unique, so two players can share a display name.
 
@@ -9,6 +9,8 @@ Online play stores profiles, friendships, stats, matches, reports, and bans in P
 `migrations/20261219000003_record_online_match_result.sql` adds `matches.ended_early`, `match_players.rounds_won`, and `stats.rounds_won`, then creates `record_online_match_result`. The Colyseus server calls that RPC with the service role key after an online podium is sent. Execute is revoked from `public`, `anon`, and `authenticated`.
 
 `migrations/20261220000001_display_name_moderator_reset.sql` lets a service-role moderator reset restore `Player-<shortId>`, clear confirmation, and wipe the rename cooldown. Signed-in players still cannot clear confirmation themselves.
+
+`migrations/20261220000002_reports_blocks_moderation.sql` aligns `reports` with the ON-16 API (`offensive_name` / `cheating` / `harassment` / `other`, nullable `note` capped at 500 characters, index on `(reported_user_id, created_at DESC)`), adds `blocks` with cascade deletes, and keeps the ON-8 `bans` lookup index. Apply this file to the dev Supabase project before merging report/block endpoints. Review steps live in `docs/moderation-runbook.md`.
 
 ## Push with the Supabase CLI
 
