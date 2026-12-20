@@ -138,6 +138,11 @@ export class LobbyRoom extends Room {
   /** Code held until the room is disposed, including the gap before the matchmaker lists it. */
   private claimedRoomCode: string | null = null;
 
+  /** Party lobbies need 2 connected players. Online rooms override this to 3. */
+  protected get minConnectedPlayers(): number {
+    return MIN_CONNECTED_PLAYERS;
+  }
+
   /**
    * Party rooms match seats by typed name. Online rooms override this and
    * match by the verified `client.auth.userId` from ON-8.
@@ -186,7 +191,7 @@ export class LobbyRoom extends Room {
     });
   }
 
-  onAuth(client: Client, options: any, request: any) {
+  onAuth(client: Client, options: any, request: any): any {
     if (this.isOnlineRoom()) {
       // Display names are not unique online. Two accounts may share a name.
       // JWT verification belongs on OnlineRoom.onAuth; seat matching uses userId.
@@ -214,7 +219,7 @@ export class LobbyRoom extends Room {
 
   async onCreate(options: any) {
     // Claim before any await so state exists for callers that do not await onCreate.
-    this.assignUniqueRoomCode();
+    this.initializeRoomIdentity();
 
     this.onMessage("ready", (client, message) => {
       if (this.matchOver) return;
@@ -233,8 +238,8 @@ export class LobbyRoom extends Room {
         }
       }
       const blocksOnFloor = this.state.phase === "lobby" || this.state.phase === "chart";
-      if (canReady && message?.isReady === true && blocksOnFloor && !hasEnoughConnectedPlayers(this.state.players)) {
-        client.send(LOBBY_ERROR_EVENT, notEnoughPlayersError());
+      if (canReady && message?.isReady === true && blocksOnFloor && !this.hasEnoughPlayersToStart()) {
+        client.send(LOBBY_ERROR_EVENT, notEnoughPlayersError(this.minConnectedPlayers));
       }
       // Remember the press, but do not leave the phase until the extra card is gone.
       if (this.handBlocksActions(player)) return;
@@ -292,7 +297,7 @@ export class LobbyRoom extends Room {
         const forcedBetting = this.forcedBettingRounds.has(this.displayedRoundNumber());
         if (!this.forceWheelPhase(message?.type, message?.category, selectedPlayers, !forcedBetting)) {
           console.warn("[DevTools] forceWheelPhase failed for dev_start_wheel");
-          client.send(LOBBY_ERROR_EVENT, notEnoughPlayersError());
+          client.send(LOBBY_ERROR_EVENT, notEnoughPlayersError(this.minConnectedPlayers));
         }
       }
     });
@@ -528,6 +533,18 @@ export class LobbyRoom extends Room {
   }
 
   /**
+   * Party rooms take a unique 4-digit code. Online rooms skip that and keep
+   * the matchmaker id so they never expose or generate a party room code.
+   */
+  protected initializeRoomIdentity(): void {
+    if (this.isOnlineRoom()) {
+      this.setState(new LobbyState());
+      return;
+    }
+    this.assignUniqueRoomCode();
+  }
+
+  /**
    * Pick a 4-digit code no live room holds. The matchmaker listing is written
    * after onCreate, so the code stays reserved until onDispose.
    */
@@ -554,9 +571,7 @@ export class LobbyRoom extends Room {
     const onlineAuth = this.onlineJoinAuth(client);
     const player = new Player();
     player.id = client.sessionId;
-    player.name = onlineAuth?.displayName
-      || options.name?.trim()
-      || `Player ${this.state.players.size + 1}`;
+    player.name = this.playerDisplayName(client, options);
     if (onlineAuth) player.userId = onlineAuth.userId;
     player.score = 0;
     player.isReady = false;
@@ -852,11 +867,40 @@ export class LobbyRoom extends Room {
     this.releaseClaimedRoomCode();
   }
 
+  /** Party joins use the name the client sent. Online rooms use the verified profile. */
+  protected playerDisplayName(client: Client, options: any): string {
+    const onlineAuth = this.onlineJoinAuth(client);
+    if (onlineAuth?.displayName) return onlineAuth.displayName;
+    return options?.name?.trim() || `Player ${this.state.players.size + 1}`;
+  }
+
+  protected hasEnoughPlayersToStart(onlyIds?: readonly string[]): boolean {
+    return hasEnoughConnectedPlayers(this.state.players, onlyIds, this.minConnectedPlayers);
+  }
+
+  /**
+   * Called when the room leaves the waiting lobby for chart.
+   * Online rooms lock here so nobody can join mid-match.
+   */
+  protected onMatchStarted(): void {}
+
+  /**
+   * Called when a start is cancelled before gameplay, or the room returns to lobby.
+   * Online rooms unlock here so the pool can fill again.
+   */
+  protected onMatchStartCancelled(): void {}
+
+  /**
+   * Re-apply an explicit match lock after a leave. Colyseus unlocks a room that
+   * only hit `maxClients` once a seat opens; an in-progress online match must stay closed.
+   */
+  protected keepMatchLock(): void {}
+
   /**
    * Host-only actions must use this. True only for the single connected host,
    * so an offline flag cannot change the match length or the dev tools.
    */
-  private isCurrentHost(player: Player | undefined): boolean {
+  protected isCurrentHost(player: Player | undefined): boolean {
     if (!player?.isHost || !player.isConnected) return false;
     let connectedHosts = 0;
     this.state.players.forEach((candidate) => {
@@ -923,6 +967,7 @@ export class LobbyRoom extends Room {
       this.ensureConnectedHost();
       this.state.hostPlayerId = this.connectedHostSessionId();
       this.syncReadyCounts();
+      this.keepMatchLock();
       return;
     }
     const player = this.state.players.get(client.sessionId);
@@ -966,6 +1011,7 @@ export class LobbyRoom extends Room {
     }
 
     this.ensureConnectedHost();
+    this.keepMatchLock();
 
     if (code === CloseCode.CONSENTED) {
       console.log(client.sessionId, "consented leave.");
@@ -999,6 +1045,7 @@ export class LobbyRoom extends Room {
         this.graceSessionIds.delete(client.sessionId);
       }
     }
+    this.keepMatchLock();
   }
 
   /**
@@ -1313,7 +1360,7 @@ export class LobbyRoom extends Room {
 
     if (allReady) {
       if (this.state.phase === "lobby") {
-        if (!hasEnoughConnectedPlayers(this.state.players)) {
+        if (!this.hasEnoughPlayersToStart()) {
           return;
         }
         // The lobby screen paints these indicators until its navigation effect
@@ -1337,13 +1384,14 @@ export class LobbyRoom extends Room {
         if (typeof patchRate === "number" && patchRate > 0) {
           this.patchRate = patchRate;
         }
+        this.onMatchStarted();
       } else if (this.state.phase === "chart") {
         // No timer and no host override. A card play in flight keeps the Wild Card window.
         // roundCount does not change here. The round this spin plays is roundCount + 1.
         // A betting round (a positive multiple of 5, including a final one, or a
         // round queued by dev_force_betting) forces Battle Royale and locks wagers
         // when the wheel starts.
-        if (this.isCardLocked || !hasEnoughConnectedPlayers(this.state.players)) {
+        if (this.isCardLocked || !this.hasEnoughPlayersToStart()) {
           return;
         }
         this.startWheelPhase();
@@ -1528,6 +1576,7 @@ export class LobbyRoom extends Room {
       this.patchRate = patchRate;
     }
     this.matchOver = false;
+    this.onMatchStartCancelled();
     console.log("[Lobby] Returned to the waiting lobby.");
   }
 
@@ -1707,7 +1756,7 @@ export class LobbyRoom extends Room {
   startWheelPhase(): boolean {
     if (this.matchOver) return false;
     const contestantIds = connectedPlayerIds(this.state.players);
-    if (!hasEnoughConnectedPlayers(this.state.players)) {
+    if (!this.hasEnoughPlayersToStart()) {
       return false;
     }
 
@@ -1736,7 +1785,7 @@ export class LobbyRoom extends Room {
 
     // Not enough connected contestants for the drawn mode. Never start a 1-player BR.
     if (requiredPlayers > contestantIds.length) {
-      if (!hasEnoughConnectedPlayers(this.state.players, contestantIds)) {
+      if (!this.hasEnoughPlayersToStart(contestantIds)) {
         return false;
       }
       gameType = "1v1";
@@ -1793,7 +1842,7 @@ export class LobbyRoom extends Room {
     if (devOverride && contestantIds.length === 0) {
       contestantIds = connectedPlayerIds(this.state.players);
     }
-    const minPlayers = devOverride ? 1 : MIN_CONNECTED_PLAYERS;
+    const minPlayers = devOverride ? 1 : this.minConnectedPlayers;
     if (contestantIds.length < minPlayers) {
       return false;
     }
