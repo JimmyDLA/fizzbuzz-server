@@ -231,6 +231,7 @@ describe("online room rules", () => {
       addOnlinePlayer(room, "p1", "Ada"),
       addOnlinePlayer(room, "p2", "Bea"),
       addOnlinePlayer(room, "p3", "Cal"),
+      addOnlinePlayer(room, "p4", "Dee"),
     ];
     for (const player of players) emit(room, "ready", player, { isReady: true });
     assert.equal(room.state.phase, "lobby");
@@ -239,7 +240,7 @@ describe("online room rules", () => {
     assert.equal(room.state.phase, "chart");
     assert.equal(room.locked, true);
 
-    const leaving = players[2];
+    const leaving = players[3];
     const index = room.clients.findIndex((entry) => entry.sessionId === leaving.sessionId);
     if (index >= 0) room.clients.splice(index, 1);
     await room.onLeave(leaving as unknown as Client, 4000);
@@ -387,7 +388,7 @@ describe("online matchmaking pool", () => {
     const sockets: WebSocket[] = [];
     const seats: Array<Record<string, unknown>> = [];
     try {
-      for (let index = 1; index <= 3; index++) {
+      for (let index = 1; index <= 4; index++) {
         const joined = index === 1
           ? await post(`/matchmake/create/${ONLINE_ROOM_NAME}`, joinBody(50 + index))
           : await post(`/matchmake/joinById/${String(seats[0].roomId)}`, joinBody(50 + index));
@@ -403,7 +404,7 @@ describe("online matchmaking pool", () => {
           sessionId: String(seat.sessionId),
         }, room()));
       }
-      await waitFor(() => room().clients.length === 3 && room().state.players.size === 3);
+      await waitFor(() => room().clients.length === 4 && room().state.players.size === 4);
 
       room().state.players.forEach((player) => {
         player.isReady = true;
@@ -415,15 +416,15 @@ describe("online matchmaking pool", () => {
       const listingLocked = await matchMaker.getRoomById(roomId);
       assert.equal(listingLocked.locked, true);
 
-      sockets[2].close(4000);
-      await waitFor(() => room().clients.length === 2 && room().locked === true);
+      sockets[3].close(4000);
+      await waitFor(() => room().clients.length === 3 && room().locked === true);
 
       const midMatch = await post(`/matchmake/joinById/${roomId}`, joinBody(60));
       assert.notEqual(midMatch.status, 200);
       assert.equal(midMatch.json.code, ErrorCode.MATCHMAKE_INVALID_ROOM_ID);
 
       const expiredSeat = await post(`/matchmake/reconnect/${roomId}`, {
-        reconnectionToken: String(seats[2].reconnectionToken ?? "expired-seat"),
+        reconnectionToken: String(seats[3].reconnectionToken ?? "expired-seat"),
       });
       assert.notEqual(expiredSeat.status, 200);
 

@@ -143,6 +143,11 @@ export class LobbyRoom extends Room {
     return MIN_CONNECTED_PLAYERS;
   }
 
+  /** True after the podium is filled. Online rooms read this before an early end. */
+  protected get matchIsOver(): boolean {
+    return this.matchOver;
+  }
+
   /**
    * Party rooms match seats by typed name. Online rooms override this and
    * match by the verified `client.auth.userId` from ON-8.
@@ -1054,6 +1059,7 @@ export class LobbyRoom extends Room {
 
     this.ensureConnectedHost();
     this.keepMatchLock();
+    this.onSeatConnectionChanged();
 
     if (code === CloseCode.CONSENTED) {
       console.log(client.sessionId, "consented leave.");
@@ -1088,7 +1094,14 @@ export class LobbyRoom extends Room {
       }
     }
     this.keepMatchLock();
+    this.onSeatConnectionChanged();
   }
+
+  /**
+   * Called after a disconnect, reconnect, consented leave, or expired grace.
+   * Party rooms ignore this. Online rooms re-check the in-match player floor.
+   */
+  protected onSeatConnectionChanged(): void {}
 
   /**
    * The only place a card is awarded into a hand.
@@ -1567,8 +1580,9 @@ export class LobbyRoom extends Room {
    * GameOverEvent. The room stays open on the same code so the host can send
    * `return_to_lobby`. Nothing here calls `disconnect()` or `client.leave()`.
    * The code is released when the room actually disposes.
+   * Online rooms also call this for an early end.
    */
-  private endMatch(): void {
+  protected endMatch(): void {
     if (this.matchOver) return;
     // The podium snapshot keeps one connected host. Later leaves during
     // gameover mark the seat disconnected and promote a connected host.
@@ -1694,6 +1708,7 @@ export class LobbyRoom extends Room {
     this.state.bettingPot = 0;
     this.state.bettingRefunded = false;
     this.state.wheelLanded = false;
+    this.state.endedEarly = false;
 
     this.state.players.forEach((player) => {
       player.score = 0;
@@ -1805,11 +1820,6 @@ export class LobbyRoom extends Room {
     // A betting round always plays Battle Royale, whoever the wheel drew.
     if (betting) gameType = "BR";
 
-    for (let i = contestantIds.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [contestantIds[i], contestantIds[j]] = [contestantIds[j], contestantIds[i]];
-    }
-
     let requiredPlayers = contestantIds.length;
     if (gameType === "1v1") requiredPlayers = 2;
     if (gameType === "2v2") requiredPlayers = 4;
@@ -1849,7 +1859,7 @@ export class LobbyRoom extends Room {
     }
 
     this.state.selectedPlayers.clear();
-    contestantIds.slice(0, requiredPlayers).forEach(id => this.state.selectedPlayers.push(id));
+    this.pickWheelContestants(contestantIds, requiredPlayers).forEach(id => this.state.selectedPlayers.push(id));
     this.lockBettingStakes();
     this.state.wheelLanded = true;
 
@@ -1858,7 +1868,45 @@ export class LobbyRoom extends Room {
       category: this.state.currentCategory,
       selectedPlayers: this.state.selectedPlayers.toArray()
     });
+    this.onWheelContestantsChosen();
     return true;
+  }
+
+  /**
+   * Party wheels shuffle, then take the first `requiredPlayers`.
+   * Online rooms override this with fair-turn selection.
+   */
+  protected pickWheelContestants(contestantIds: string[], requiredPlayers: number): string[] {
+    const ids = [...contestantIds];
+    for (let i = ids.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [ids[i], ids[j]] = [ids[j], ids[i]];
+    }
+    return ids.slice(0, requiredPlayers);
+  }
+
+  /** Called after a wheel commits contestants. Online rooms record fair turns here. */
+  protected onWheelContestantsChosen(): void {}
+
+  /**
+   * Stop a live mini-game and return an unsettled betting pot before an early end.
+   * Party rooms do not call this.
+   */
+  protected prepareEarlyMatchEnd(): void {
+    if (this.gameLoopInterval) {
+      clearInterval(this.gameLoopInterval);
+      this.gameLoopInterval = null;
+    }
+    this.activeGame = null;
+    this.isCardLocked = false;
+    if (this.bettingLocked && !this.bettingSettled) {
+      this.refundTrackedStakes("unresolved");
+    }
+    this.bettingLocked = false;
+    this.bettingSettled = false;
+    this.bettingPlayerIds = [];
+    this.bettingStakes.clear();
+    this.clearShieldHolds();
   }
 
   forceWheelPhase(type: string, category: string, selectedPlayerIds: string[], devOverride = false): boolean {
@@ -1913,6 +1961,7 @@ export class LobbyRoom extends Room {
       category: this.state.currentCategory,
       selectedPlayers: this.state.selectedPlayers.toArray()
     });
+    this.onWheelContestantsChosen();
     return true;
   }
 

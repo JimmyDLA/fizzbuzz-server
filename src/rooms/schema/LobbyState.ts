@@ -185,4 +185,10 @@ export class LobbyState extends Schema {
    * schema indexes stay the same.
    */
   @type("number") startsAt: number = 0;
+  /**
+   * True when an online match ended because fewer than 3 connected players
+   * remained. Party rooms leave this false. Appended after every field
+   * current app builds already decode, so those schema indexes stay the same.
+   */
+  @type("boolean") endedEarly: boolean = false;
 }

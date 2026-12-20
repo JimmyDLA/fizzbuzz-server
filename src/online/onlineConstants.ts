@@ -53,6 +53,27 @@ export const ONLINE_REQUEUE_COOLDOWN_MS = 5 * 60 * 1000;
  */
 export const ONLINE_READY_DISCONNECT_GRACE_SEC = 15;
 
+/** In-match reconnect grace after the lobby. Party rooms stay at 120s. */
+export const ONLINE_IN_MATCH_RECONNECT_GRACE_SEC = 30;
+
+/** Timeout on in-match "Ready to Spin" and "Ready to Play" gates. */
+export const ONLINE_READY_GATE_AUTO_READY_MS = 15_000;
+
+/** Consecutive auto-ready rounds that remove an AFK player. */
+export const ONLINE_AFK_AUTO_READY_STRIKE_LIMIT = 3;
+
+/** Mid-match connected floor. Below this, the online match ends early to the podium. */
+export const ONLINE_MIN_IN_MATCH_PLAYERS = 3;
+
+/** Application close code for an in-match AFK removal (`4011–4999`). */
+export const ONLINE_AFK_KICK_CODE = 4012;
+
+export const ONLINE_AFK_KICK_REASON = "afk";
+
+export const ONLINE_AFK_KICK_MESSAGE = "You were removed for being AFK";
+
 export const IDLE_KICK_EVENT = "idle_kick";
+
+export const AFK_KICK_EVENT = "afk_kick";
 
 export const REQUEUE_COOLDOWN_CODE = "REQUEUE_COOLDOWN";
