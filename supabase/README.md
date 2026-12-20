@@ -6,6 +6,8 @@ Online play stores profiles, friendships, stats, matches, reports, and bans in P
 
 `migrations/20261219000002_display_name_cooldown.sql` adds `display_name_confirmed` and `display_name_updated_at`. Unconfirmed signup names stay 1–32 characters. After onboarding, a confirmed name must be 3–16 characters, and a later rename waits 7 days.
 
+`migrations/20261220000001_display_name_moderator_reset.sql` lets a service-role moderator reset restore `Player-<shortId>`, clear confirmation, and wipe the rename cooldown. Signed-in players still cannot clear confirmation themselves.
+
 ## Push with the Supabase CLI
 
 1. Install the [Supabase CLI](https://supabase.com/docs/guides/cli).
@@ -37,5 +39,6 @@ Copy `.env.example` to `.env` and fill in:
 - `SUPABASE_ANON_KEY`
 - `SUPABASE_SERVICE_ROLE_KEY`
 - `SUPABASE_JWKS_URL`
+- `ADMIN_API_KEY` (moderator display-name reset)
 
 The service role key bypasses RLS and must stay on the server. Clients use the anon key plus the signed-in user's JWT.

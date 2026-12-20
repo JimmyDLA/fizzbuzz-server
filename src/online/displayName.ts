@@ -6,7 +6,10 @@
  *   /^[\p{L}\p{N} ._'\-!]+$/u
  *
  * Guest names (`Guest-XXXX`) are not generated; every player picks a real name.
+ * Content moderation is enforced by the default hook in `displayNameFilter.ts`.
  */
+
+import { moderateDisplayName, stripInvisibleNameChars } from "./displayNameFilter";
 
 export const DISPLAY_NAME_MIN_LENGTH = 3;
 export const DISPLAY_NAME_MAX_LENGTH = 16;
@@ -30,8 +33,8 @@ export type DisplayNameModerationDecision = {
 };
 
 /**
- * Pluggable content-moderation hook. ON-15 can register a profanity filter
- * with `setDisplayNameModerationHook` without changing call sites.
+ * Pluggable content-moderation hook. The default is the profanity/slur filter.
+ * Tests can replace it with `setDisplayNameModerationHook`.
  */
 export type DisplayNameModerationHook = (
   name: string,
@@ -69,16 +72,14 @@ const DISPLAY_NAME_MESSAGES: Record<DisplayNameErrorCode, string> = {
   too_short: "Display name must be at least 3 characters",
   too_long: "Display name must be at most 16 characters",
   invalid_chars: "Display name can only use letters, numbers, spaces, and . _ - ' !",
-  not_allowed: "That display name is not allowed",
+  not_allowed: "That display name isn't allowed. Please pick another.",
   taken_in_room: DISPLAY_NAME_TAKEN_IN_ROOM_MESSAGE,
 };
 
-const allowAllDisplayNames: DisplayNameModerationHook = () => ({ allowed: true });
-
-let defaultModerationHook: DisplayNameModerationHook = allowAllDisplayNames;
+let defaultModerationHook: DisplayNameModerationHook = moderateDisplayName;
 
 export function setDisplayNameModerationHook(hook: DisplayNameModerationHook | null): void {
-  defaultModerationHook = hook ?? allowAllDisplayNames;
+  defaultModerationHook = hook ?? moderateDisplayName;
 }
 
 export function getDisplayNameModerationHook(): DisplayNameModerationHook {
@@ -86,11 +87,12 @@ export function getDisplayNameModerationHook(): DisplayNameModerationHook {
 }
 
 /**
- * Trim edges and collapse internal whitespace runs to a single space.
- * Leading/trailing whitespace is removed rather than rejected.
+ * Trim edges, drop invisible characters, and collapse internal whitespace
+ * runs to a single space. Leading/trailing whitespace is removed rather
+ * than rejected.
  */
 export function normalizeDisplayName(name: string): string {
-  return name.trim().replace(/\s+/g, " ");
+  return stripInvisibleNameChars(name).trim().replace(/\s+/g, " ");
 }
 
 function fail(

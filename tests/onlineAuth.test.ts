@@ -11,6 +11,7 @@ import {
 } from "jose";
 import { LobbyRoom } from "../src/rooms/LobbyRoom";
 import {
+  DISPLAY_NAME_NOT_ALLOWED_JOIN_MESSAGE,
   ONLINE_AUTH_SIGN_IN_MESSAGE,
   OnlineAuthError,
   OnlineAuthErrorCode,
@@ -237,6 +238,21 @@ describe("verifyOnlineJoinAuth", () => {
     assert.match(calls[1].url, /\/rest\/v1\/bans\?/);
     assert.match(calls[1].url, /revoked_at=is\.null/);
     assert.match(calls[1].url, /expires_at\.is\.null/);
+  });
+
+  it("rejects a profile whose saved display name fails the filter", async () => {
+    const token = await signToken(ecKeys);
+    const error = await expectAuthError(
+      () =>
+        verifyOnlineJoinAuth(
+          { token },
+          deps({ loadProfile: async (userId) => ({ userId, displayName: "f.u.c.k" }) }),
+        ),
+      OnlineAuthErrorCode.DISPLAY_NAME_NOT_ALLOWED,
+      DISPLAY_NAME_NOT_ALLOWED_JOIN_MESSAGE,
+    );
+    assert.equal(error.status, 403);
+    assert.equal(error.message.toLowerCase().includes("fuck"), false);
   });
 
   it("rejects a missing token", async () => {
