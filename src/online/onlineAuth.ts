@@ -26,6 +26,7 @@ export const OnlineAuthErrorCode = {
   AUTH_INVALID: "AUTH_INVALID",
   USER_BANNED: "USER_BANNED",
   REQUEUE_COOLDOWN: "REQUEUE_COOLDOWN",
+  REPORT_COOLDOWN: "REPORT_COOLDOWN",
   DISPLAY_NAME_NOT_ALLOWED: "DISPLAY_NAME_NOT_ALLOWED",
 } as const;
 
@@ -36,12 +37,13 @@ export class OnlineAuthError extends Error {
   readonly status: number;
   readonly remainingMs?: number;
   readonly cooldownUntil?: number;
+  readonly retryAfterSec?: number;
 
   constructor(
     code: OnlineAuthErrorCode,
     message: string,
     status = defaultAuthStatus(code),
-    extras?: { remainingMs?: number; cooldownUntil?: number },
+    extras?: { remainingMs?: number; cooldownUntil?: number; retryAfterSec?: number },
   ) {
     super(message);
     this.name = "OnlineAuthError";
@@ -49,12 +51,13 @@ export class OnlineAuthError extends Error {
     this.status = status;
     this.remainingMs = extras?.remainingMs;
     this.cooldownUntil = extras?.cooldownUntil;
+    this.retryAfterSec = extras?.retryAfterSec;
   }
 }
 
 function defaultAuthStatus(code: OnlineAuthErrorCode): number {
   if (code === "USER_BANNED" || code === "DISPLAY_NAME_NOT_ALLOWED") return 403;
-  if (code === "REQUEUE_COOLDOWN") return 429;
+  if (code === "REQUEUE_COOLDOWN" || code === "REPORT_COOLDOWN") return 429;
   return 401;
 }
 
@@ -181,7 +184,9 @@ export async function verifyOnlineJoinAuth(
     if (!isOnlineTestAuthEnabled(env)) {
       throw new OnlineAuthError(OnlineAuthErrorCode.AUTH_INVALID, ONLINE_AUTH_SIGN_IN_MESSAGE);
     }
-    return verifyOnlineTestJoinAuth(token, env);
+    const auth = await verifyOnlineTestJoinAuth(token, env);
+    await rejectIfBanned(auth.userId, env, deps, nowMs);
+    return auth;
   }
 
   const claims = await verifySupabaseAccessToken(token, env, deps);
@@ -198,10 +203,7 @@ export async function verifyOnlineJoinAuth(
     throw new OnlineAuthError(OnlineAuthErrorCode.AUTH_INVALID, ONLINE_AUTH_SIGN_IN_MESSAGE);
   }
 
-  const ban = await lookupActiveBan(userId, env, deps, nowMs);
-  if (ban) {
-    throw new OnlineAuthError(OnlineAuthErrorCode.USER_BANNED, formatBanMessage(ban), 403);
-  }
+  await rejectIfBanned(userId, env, deps, nowMs);
 
   if (!isDisplayNameAllowed(profile.displayName)) {
     throw new OnlineAuthError(
@@ -328,6 +330,23 @@ async function loadVerifiedProfile(
   const displayName = readNonEmptyString(row?.display_name);
   if (!profileUserId || !displayName) return null;
   return { userId: profileUserId, displayName };
+}
+
+async function rejectIfBanned(
+  userId: string,
+  env: NodeJS.ProcessEnv,
+  deps: OnlineAuthDeps,
+  nowMs: number,
+): Promise<void> {
+  if (!deps.loadActiveBan && !canLookupBansFromRest(env)) return;
+  const ban = await lookupActiveBan(userId, env, deps, nowMs);
+  if (ban) {
+    throw new OnlineAuthError(OnlineAuthErrorCode.USER_BANNED, formatBanMessage(ban), 403);
+  }
+}
+
+function canLookupBansFromRest(env: NodeJS.ProcessEnv): boolean {
+  return Boolean(env.SUPABASE_URL?.trim() && env.SUPABASE_SERVICE_ROLE_KEY?.trim());
 }
 
 async function lookupActiveBan(
