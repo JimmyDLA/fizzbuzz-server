@@ -45,6 +45,7 @@ import {
   upcomingRoundNumber,
 } from "./matchLength";
 import { specialtyCardDropPool, specialtyCardRarity } from "./specialtyCards";
+import type { OnlineJoinAuth } from "../online/onlineAuth";
 
 const GAME_TYPES = ["1v1", "2v2", "BR"];
 const CATEGORIES = ["Tapping Race", "Math Problem", "Hot Potato", "Lumber Cut", "Trivia", "Rock Paper Scissors", "Cyclone", "Balloon Inflate", "Simon Says", "Scrabble", "Screen Painting", "Perfection", "Stake Your Claim"];
@@ -98,7 +99,7 @@ export class LobbyRoom extends Room {
   maxClients = MAX_ROOM_PLAYERS;
   gameLoopInterval: any;
   activeGame: IMiniGame | null = null;
-  private disconnectedPlayersCache = new Map<string, { score: number, drinks: number, cards: string[], cardAcquiredAt: number[], cardEarnedRounds?: number[], activeEffects: string }>();
+  private disconnectedPlayersCache = new Map<string, { score: number, drinks: number, cards: string[], cardAcquiredAt: number[], cardEarnedRounds?: number[], activeEffects: string, userId?: string }>();
   /** Parallel to `player.cards`: lower means held longer. Keyed by session id. */
   private cardAcquiredAt = new Map<string, number[]>();
   private nextAcquiredAt = 1;
@@ -142,12 +143,61 @@ export class LobbyRoom extends Room {
     return MIN_CONNECTED_PLAYERS;
   }
 
-  /** Party rooms claim a 4-digit code. Online rooms keep the Colyseus id. */
-  protected get isOnlineRoom(): boolean {
+  /**
+   * Party rooms match seats by typed name. Online rooms override this and
+   * match by the verified `client.auth.userId` from ON-8.
+   */
+  protected isOnlineRoom(): boolean {
     return false;
   }
 
+  /** Verified `{ userId, displayName }` from online `onAuth`. Party rooms ignore this. */
+  protected onlineJoinAuth(client: Client): OnlineJoinAuth | null {
+    if (!this.isOnlineRoom()) return null;
+    const auth = client.auth as Partial<OnlineJoinAuth> | undefined;
+    const userId = typeof auth?.userId === "string" ? auth.userId.trim() : "";
+    if (!userId) return null;
+    const displayName = typeof auth?.displayName === "string" ? auth.displayName.trim() : "";
+    return { userId, displayName };
+  }
+
+  /**
+   * Party cache keys stay the typed name. Online cache keys are the verified userId.
+   * An online seat with no userId is not cached, so a later join cannot inherit it by name.
+   */
+  private disconnectCacheKey(player: Player): string | undefined {
+    if (this.isOnlineRoom()) {
+      return player.userId || undefined;
+    }
+    return player.name.toLowerCase();
+  }
+
+  private rememberDisconnectedPlayer(
+    player: Player,
+    cards: string[],
+    cardAcquiredAt: number[],
+    cardEarnedRounds: number[],
+  ): void {
+    const key = this.disconnectCacheKey(player);
+    if (!key) return;
+    this.disconnectedPlayersCache.set(key, {
+      score: player.score,
+      drinks: player.drinks,
+      cards,
+      cardAcquiredAt,
+      cardEarnedRounds,
+      activeEffects: player.activeEffects || "{}",
+      userId: player.userId || undefined,
+    });
+  }
+
   onAuth(client: Client, options: any, request: any): any {
+    if (this.isOnlineRoom()) {
+      // Display names are not unique online. Two accounts may share a name.
+      // JWT verification belongs on OnlineRoom.onAuth; seat matching uses userId.
+      return true;
+    }
+
     const requestedName = options?.name?.trim();
     if (!requestedName) {
       throw new ServerError(400, "Name is required");
@@ -487,7 +537,7 @@ export class LobbyRoom extends Room {
    * the matchmaker id so they never expose or generate a party room code.
    */
   protected initializeRoomIdentity(): void {
-    if (this.isOnlineRoom) {
+    if (this.isOnlineRoom()) {
       this.setState(new LobbyState());
       return;
     }
@@ -518,20 +568,30 @@ export class LobbyRoom extends Room {
   onJoin(client: Client, options: any) {
     console.log(client.sessionId, "joined!", options);
 
+    const onlineAuth = this.onlineJoinAuth(client);
     const player = new Player();
     player.id = client.sessionId;
     player.name = this.playerDisplayName(client, options);
+    if (onlineAuth) player.userId = onlineAuth.userId;
     player.score = 0;
     player.isReady = false;
     player.isConnected = true;
 
     const nameLower = player.name.toLowerCase();
+    const cacheKey = this.isOnlineRoom() ? player.userId : nameLower;
 
-    // Check if player is reconnecting with the same name
+    // Party rooms rejoin by typed name. Online rooms rejoin by verified userId only.
     let existingPlayerId: string | null = null;
     let rejoined = false;
     this.state.players.forEach((p, sessionId) => {
-      if (p.name.toLowerCase() === nameLower && !p.isConnected) {
+      if (p.isConnected) return;
+      if (this.isOnlineRoom()) {
+        if (player.userId && p.userId === player.userId) {
+          existingPlayerId = sessionId;
+        }
+        return;
+      }
+      if (p.name.toLowerCase() === nameLower) {
         existingPlayerId = sessionId;
       }
     });
@@ -541,6 +601,7 @@ export class LobbyRoom extends Room {
       // so a stale isHost flag cannot follow the player onto a new session.
       const oldPlayer = this.state.players.get(existingPlayerId);
       if (oldPlayer) {
+        if (oldPlayer.userId) player.userId = oldPlayer.userId;
         player.score = oldPlayer.score;
         player.drinks = oldPlayer.drinks;
         player.betWager = oldPlayer.betWager;
@@ -563,9 +624,9 @@ export class LobbyRoom extends Room {
       this.state.players.delete(existingPlayerId);
       rejoined = true;
       console.log(`[Rejoin] ${player.name} rejoined from active disconnected session.`);
-    } else if (this.disconnectedPlayersCache.has(nameLower)) {
+    } else if (cacheKey && this.disconnectedPlayersCache.has(cacheKey)) {
       // Inherit stats from cache
-      const cached = this.disconnectedPlayersCache.get(nameLower);
+      const cached = this.disconnectedPlayersCache.get(cacheKey);
       if (cached) {
         player.score = cached.score;
         player.drinks = cached.drinks;
@@ -576,7 +637,7 @@ export class LobbyRoom extends Room {
           player.activeEffects = cached.activeEffects;
         }
       }
-      this.disconnectedPlayersCache.delete(nameLower);
+      this.disconnectedPlayersCache.delete(cacheKey);
       rejoined = true;
       console.log(`[Rejoin] ${player.name} rejoined from offline cache.`);
     }
@@ -806,8 +867,10 @@ export class LobbyRoom extends Room {
     this.releaseClaimedRoomCode();
   }
 
-  /** Party joins use the name the client sent. Online rooms override with the verified profile. */
+  /** Party joins use the name the client sent. Online rooms use the verified profile. */
   protected playerDisplayName(client: Client, options: any): string {
+    const onlineAuth = this.onlineJoinAuth(client);
+    if (onlineAuth?.displayName) return onlineAuth.displayName;
     return options?.name?.trim() || `Player ${this.state.players.size + 1}`;
   }
 
@@ -953,14 +1016,7 @@ export class LobbyRoom extends Room {
     if (code === CloseCode.CONSENTED) {
       console.log(client.sessionId, "consented leave.");
       // Save stats to cache
-      this.disconnectedPlayersCache.set(player.name.toLowerCase(), {
-        score: player.score,
-        drinks: player.drinks,
-        cards: cardsArray,
-        cardAcquiredAt,
-        cardEarnedRounds,
-        activeEffects: player.activeEffects || "{}"
-      });
+      this.rememberDisconnectedPlayer(player, cardsArray, cardAcquiredAt, cardEarnedRounds);
       this.removePlayer(client.sessionId);
     } else {
       // Hold the seat for the whole grace window, including the moment before
@@ -982,14 +1038,7 @@ export class LobbyRoom extends Room {
           console.log(client.sessionId, "reconnection cancelled.");
         } else {
           console.log(client.sessionId, "grace period expired!");
-          this.disconnectedPlayersCache.set(player.name.toLowerCase(), {
-            score: player.score,
-            drinks: player.drinks,
-            cards: cardsArray,
-            cardAcquiredAt,
-            cardEarnedRounds,
-            activeEffects: player.activeEffects || "{}"
-          });
+          this.rememberDisconnectedPlayer(player, cardsArray, cardAcquiredAt, cardEarnedRounds);
           this.removePlayer(client.sessionId);
         }
       } finally {

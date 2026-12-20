@@ -42,7 +42,7 @@ export class OnlineRoom extends LobbyRoom {
     return MIN_ONLINE_CONNECTED_PLAYERS;
   }
 
-  protected get isOnlineRoom(): boolean {
+  protected isOnlineRoom(): boolean {
     return true;
   }
 

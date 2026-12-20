@@ -139,6 +139,33 @@ describe("online room rules", () => {
     assert.equal(room.state.players.get("p1")?.name, "Ada");
   });
 
+  it("rejoins an OnlineRoom seat by verified userId, not display name", () => {
+    const room = bootOnlineRoom();
+    const ada = addOnlinePlayer(room, "ada-1", "Ada");
+    const player = room.state.players.get("ada-1");
+    assert.ok(player);
+    player.score = 12;
+    player.drinks = 2;
+    player.isConnected = false;
+
+    const renamed = onlineClient("ada-2", "Renamed Ada");
+    renamed.auth = { userId: "user-ada-1", displayName: "Renamed Ada" };
+    room.onJoin(renamed as unknown as Client, { name: "Spoof" });
+    const restored = room.state.players.get("ada-2");
+    assert.equal(room.state.players.has("ada-1"), false);
+    assert.equal(restored?.userId, "user-ada-1");
+    assert.equal(restored?.name, "Renamed Ada");
+    assert.equal(restored?.score, 12);
+    assert.equal(restored?.drinks, 2);
+
+    const other = onlineClient("bea-1", "Ada");
+    other.auth = { userId: "user-bea", displayName: "Ada" };
+    room.onJoin(other as unknown as Client, { name: "Ada" });
+    assert.equal(room.state.players.get("bea-1")?.score, 0);
+    assert.equal(room.state.players.get("ada-2")?.score, 12);
+    assert.equal(ada.auth?.userId, "user-ada-1");
+  });
+
   it("registers the online session on join and clears it when the seat is gone", async () => {
     const room = bootOnlineRoom();
     const joined = addOnlinePlayer(room, "p1", "Ada");
