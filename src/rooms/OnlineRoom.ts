@@ -157,6 +157,12 @@ export class OnlineRoom extends LobbyRoom {
     return true;
   }
 
+  protected reconnectGraceSeconds(): number {
+    if (this.isReadyUpPhase()) return ONLINE_READY_DISCONNECT_GRACE_SEC;
+    if (this.isInMatchPhase()) return ONLINE_IN_MATCH_RECONNECT_GRACE_SEC;
+    return super.reconnectGraceSeconds();
+  }
+
   async onAuth(_client: Client, options: any, context: any): Promise<OnlineJoinAuth> {
     try {
       throttleJoinFromAuth({ context: context as IpSource });
@@ -223,13 +229,10 @@ export class OnlineRoom extends LobbyRoom {
   }
 
   allowReconnection(previousClient: Client, seconds: number | "manual") {
-    if (seconds !== "manual" && this.isReadyUpPhase()) {
-      return super.allowReconnection(previousClient, ONLINE_READY_DISCONNECT_GRACE_SEC);
+    if (seconds === "manual") {
+      return super.allowReconnection(previousClient, seconds);
     }
-    if (seconds !== "manual" && this.isInMatchPhase()) {
-      return super.allowReconnection(previousClient, ONLINE_IN_MATCH_RECONNECT_GRACE_SEC);
-    }
-    return super.allowReconnection(previousClient, seconds);
+    return super.allowReconnection(previousClient, this.reconnectGraceSeconds());
   }
 
   async onLeave(client: Client, code?: number) {
