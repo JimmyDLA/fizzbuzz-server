@@ -58,6 +58,7 @@ import {
   ConnectionMessageRateLimiter,
   wrapOnMessageWithRateLimit,
 } from "../security/messageRateLimit";
+import { redactSensitiveForLog } from "../security/redactSensitive";
 
 const GAME_TYPES = ["1v1", "2v2", "BR"];
 const CATEGORIES = ["Tapping Race", "Math Problem", "Hot Potato", "Lumber Cut", "Trivia", "Rock Paper Scissors", "Cyclone", "Balloon Inflate", "Simon Says", "Scrabble", "Screen Painting", "Perfection", "Stake Your Claim"];
@@ -173,6 +174,11 @@ export class LobbyRoom extends Room {
    */
   protected isOnlineRoom(): boolean {
     return false;
+  }
+
+  /** Seconds an abnormal disconnect keeps its seat. Online rooms override this. */
+  protected reconnectGraceSeconds(): number {
+    return RECONNECT_GRACE_SECONDS;
   }
 
   /** Verified `{ userId, displayName }` from online `onAuth`. Party rooms ignore this. */
@@ -601,7 +607,7 @@ export class LobbyRoom extends Room {
   }
 
   onJoin(client: Client, options: any) {
-    console.log(client.sessionId, "joined!", options);
+    console.log(client.sessionId, "joined!", redactSensitiveForLog(options));
 
     const onlineAuth = this.onlineJoinAuth(client);
     const player = new Player();
@@ -1099,9 +1105,10 @@ export class LobbyRoom extends Room {
       // Hold the seat for the whole grace window, including the moment before
       // Colyseus records the reconnection reservation.
       this.graceSessionIds.add(client.sessionId);
-      console.log(client.sessionId, "abnormal leave! Waiting 120s...");
+      const graceSeconds = this.reconnectGraceSeconds();
+      console.log(client.sessionId, `abnormal leave! Waiting ${graceSeconds}s...`);
       try {
-        await this.allowReconnection(client, RECONNECT_GRACE_SECONDS);
+        await this.allowReconnection(client, graceSeconds);
         console.log(client.sessionId, "successfully reconnected!");
         player.isConnected = true;
         this.pushRejoinedGameState(client.sessionId);
