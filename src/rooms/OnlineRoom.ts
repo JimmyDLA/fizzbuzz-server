@@ -210,10 +210,16 @@ export class OnlineRoom extends LobbyRoom {
     if (!auth?.userId) {
       throw new ServerError(401, "AUTH_REQUIRED: Please sign in again");
     }
-    if (this.state?.phase === "lobby" && this.isStartCountdownRunning()) {
+    const replacingExistingSeat = this.hasOnlineUserSeat(auth.userId, client.sessionId);
+    if (
+      !replacingExistingSeat
+      && this.state?.phase === "lobby"
+      && this.isStartCountdownRunning()
+    ) {
       this.cancelStartCountdown(COUNTDOWN_CANCEL_NEW_PLAYER);
     }
     super.onJoin(client, options);
+    this.dropStaleOnlineSeats(auth.userId, client.sessionId);
     const previous = getRegisteredSession(auth.userId);
     if (previous && previous.client !== client) {
       this.logKick(previous.roomId || this.roomId, auth.userId, "session_replaced");
@@ -221,11 +227,13 @@ export class OnlineRoom extends LobbyRoom {
     this.onlineSeats.set(client.sessionId, { userId: auth.userId, client });
     registerSession(auth.userId, client, this.roomId);
     this.syncReadyDeadlineForSession(client.sessionId);
-    logOnlineEvent({
-      event: "join",
-      roomId: this.roomId,
-      userId: auth.userId,
-    });
+    if (!replacingExistingSeat) {
+      logOnlineEvent({
+        event: "join",
+        roomId: this.roomId,
+        userId: auth.userId,
+      });
+    }
   }
 
   allowReconnection(previousClient: Client, seconds: number | "manual") {
@@ -239,11 +247,14 @@ export class OnlineRoom extends LobbyRoom {
     this.pauseReadyDeadline(client.sessionId);
     const userId = this.onlineUserIdForClient(client);
     const pendingKick = this.pendingKickReasons.get(client.sessionId);
-    const leaveCode = code === ONLINE_IDLE_KICK_CODE || code === ONLINE_AFK_KICK_CODE
+    const leaveCode = code === ONLINE_IDLE_KICK_CODE
+      || code === ONLINE_AFK_KICK_CODE
+      || code === SESSION_REPLACED_CLOSE_CODE
       ? CloseCode.CONSENTED
       : code;
     // Consented leaves delete the seat only after onSeatConnectionChanged.
     // An early end can fill the podium in that gap, so mark leftEarly first.
+    // A replaced session whose seat already moved to a new sessionId is gone.
     if (leaveCode === CloseCode.CONSENTED) {
       const leaving = this.state?.players.get(client.sessionId);
       if (leaving) this.markPlayerLeftEarly(leaving);
@@ -828,6 +839,30 @@ export class OnlineRoom extends LobbyRoom {
     if (!userId) return;
     unregisterSession(userId, seat?.client ?? client);
     this.onlineSeats.delete(client.sessionId);
+  }
+
+  /** True when this userId already occupies a different session in this room. */
+  private hasOnlineUserSeat(userId: string, sessionId: string): boolean {
+    if (this.state) {
+      let found = false;
+      this.state.players.forEach((player, seatedId) => {
+        if (seatedId !== sessionId && player.userId === userId) found = true;
+      });
+      if (found) return true;
+    }
+    for (const [seatedId, seat] of this.onlineSeats) {
+      if (seatedId !== sessionId && seat.userId === userId) return true;
+    }
+    return false;
+  }
+
+  /** Drop leftover session bookkeeping after a newer join took this userId. */
+  private dropStaleOnlineSeats(userId: string, keepSessionId: string): void {
+    for (const [sessionId, seat] of [...this.onlineSeats.entries()]) {
+      if (sessionId === keepSessionId || seat.userId !== userId) continue;
+      this.clearReadyDeadline(sessionId);
+      this.onlineSeats.delete(sessionId);
+    }
   }
 
   private isInMatchPhase(): boolean {
