@@ -621,24 +621,27 @@ export class LobbyRoom extends Room {
     const nameLower = player.name.toLowerCase();
     const cacheKey = this.isOnlineRoom() ? player.userId : nameLower;
 
-    // Party rooms rejoin by typed name. Online rooms rejoin by verified userId only.
+    // Party rooms rejoin by typed name. Online rooms keep one seat per verified
+    // userId, including a previous session that is still connected or waiting
+    // out reconnect grace.
     let existingPlayerId: string | null = null;
     let rejoined = false;
     this.state.players.forEach((p, sessionId) => {
-      if (p.isConnected) return;
+      if (sessionId === client.sessionId) return;
       if (this.isOnlineRoom()) {
         if (player.userId && p.userId === player.userId) {
           existingPlayerId = sessionId;
         }
         return;
       }
+      if (p.isConnected) return;
       if (p.name.toLowerCase() === nameLower) {
         existingPlayerId = sessionId;
       }
     });
 
     if (existingPlayerId) {
-      // Inherit state from the disconnected session. Host is chosen afterwards,
+      // Inherit state from the previous session. Host is chosen afterwards,
       // so a stale isHost flag cannot follow the player onto a new session.
       const oldPlayer = this.state.players.get(existingPlayerId);
       if (oldPlayer) {
@@ -663,8 +666,9 @@ export class LobbyRoom extends Room {
       this.clearPendingDiscardTimer(existingPlayerId);
       this.cardAcquiredAt.delete(existingPlayerId);
       this.state.players.delete(existingPlayerId);
+      this.dropReplacedSeatReservation(existingPlayerId);
       rejoined = true;
-      console.log(`[Rejoin] ${player.name} rejoined from active disconnected session.`);
+      console.log(`[Rejoin] ${player.name} rejoined from previous session ${existingPlayerId}.`);
     } else if (cacheKey && this.disconnectedPlayersCache.has(cacheKey)) {
       // Inherit stats from cache
       const cached = this.disconnectedPlayersCache.get(cacheKey);
@@ -687,6 +691,7 @@ export class LobbyRoom extends Room {
     this.discardOldestOverCap(player);
     this.keepJoinOrder(client.sessionId);
     this.state.players.set(client.sessionId, player);
+    this.dropDuplicateOnlineUserSeats(client.sessionId, player.userId);
     this.ensureConnectedHost();
     // A joiner is not ready. Re-check so they cannot inherit an all-ready spin.
     this.checkAllReady();
@@ -1138,6 +1143,32 @@ export class LobbyRoom extends Room {
    * Party rooms ignore this. Online rooms re-check the in-match player floor.
    */
   protected onSeatConnectionChanged(): void {}
+
+  /**
+   * Drop reconnect-grace reservation for a session that a newer join replaced.
+   * The seat is already gone, so the old onLeave must not cache or delete the
+   * replacement player.
+   */
+  private dropReplacedSeatReservation(sessionId: string): void {
+    this.graceSessionIds.delete(sessionId);
+    this.cancelPendingReconnections(new Set([sessionId]));
+  }
+
+  /** Online rooms never keep two `state.players` entries for the same userId. */
+  private dropDuplicateOnlineUserSeats(keepSessionId: string, userId: string): void {
+    if (!this.isOnlineRoom() || !userId) return;
+    const staleIds: string[] = [];
+    this.state.players.forEach((seated, sessionId) => {
+      if (sessionId !== keepSessionId && seated.userId === userId) staleIds.push(sessionId);
+    });
+    for (const staleId of staleIds) {
+      this.joinOrder.delete(staleId);
+      this.clearPendingDiscardTimer(staleId);
+      this.cardAcquiredAt.delete(staleId);
+      this.state.players.delete(staleId);
+      this.dropReplacedSeatReservation(staleId);
+    }
+  }
 
   /**
    * The only place a card is awarded into a hand.
