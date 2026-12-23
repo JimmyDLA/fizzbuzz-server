@@ -1,9 +1,13 @@
 import { Client } from "@colyseus/core";
 import { emptyGameResult, GameResult, IMiniGame } from "./IMiniGame";
 import { LobbyState } from "../rooms/schema/LobbyState";
+import { TapRateLimiter } from "../security/tapRate";
 
 export class LumberCut implements IMiniGame {
+  private tapRate = new TapRateLimiter();
+
   onInit(state: LobbyState): void {
+    this.tapRate.reset();
     const players = state.selectedPlayers.toArray();
     const type = state.currentGameType;
 
@@ -36,9 +40,11 @@ export class LumberCut implements IMiniGame {
   }
 
   onMessage(client: Client, message: any, state: LobbyState): void {
+    if (!message || typeof message !== "object") return;
     if (message.action === "pull") {
       const p = state.players.get(client.sessionId);
       if (!p || !state.selectedPlayers.includes(client.sessionId)) return;
+      if (!this.tapRate.allow(client.sessionId)) return;
 
       const currentDataString = state.players.get(state.selectedPlayers[0])?.gameData || "{}";
       const gameData = JSON.parse(currentDataString);
@@ -86,6 +92,7 @@ export class LumberCut implements IMiniGame {
   onTick(state: LobbyState): void {}
 
   onPlayerDisconnect(sessionId: string, state: LobbyState): void {
+    this.tapRate.forget(sessionId);
     if (state.selectedPlayers.length === 0) return;
     const firstPlayer = state.players.get(state.selectedPlayers[0]);
     if (!firstPlayer) return;

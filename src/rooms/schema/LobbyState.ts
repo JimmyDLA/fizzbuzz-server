@@ -64,6 +64,18 @@ export class Player extends Schema {
   @type("boolean") pendingDiscard: boolean = false;
   /** Epoch ms when the server will discard the oldest card. 0 when not pending. */
   @type("number") pendingDiscardDeadline: number = 0;
+  /**
+   * Epoch ms when this online player will be idle-kicked for not readying up.
+   * `0` when ready, paused, disconnected, or in-game. Party rooms leave this at 0.
+   * Appended after every field current app builds already decode.
+   */
+  @type("number") readyDeadlineAt: number = 0;
+  /**
+   * Verified account id for online seat matching, rejoin, and Report & Block.
+   * Synced to clients. Empty in party rooms.
+   * Appended after every field current app builds already decode.
+   */
+  @type("string") userId: string = "";
 }
 
 /** One seat on the end-of-match podium. `place` is 1, 2, or 3. Ties share a place. */
@@ -167,4 +179,17 @@ export class LobbyState extends Schema {
    * The Game Over footer reads this if the `players` map is not available.
    */
   @type("string") hostPlayerId: string = "";
+  /**
+   * Epoch ms when an online ready-up countdown will start the match.
+   * `0` when no countdown is running. Party rooms leave this at 0.
+   * Appended after every field current app builds already decode, so those
+   * schema indexes stay the same.
+   */
+  @type("number") startsAt: number = 0;
+  /**
+   * True when an online match ended because fewer than 3 connected players
+   * remained. Party rooms leave this false. Appended after every field
+   * current app builds already decode, so those schema indexes stay the same.
+   */
+  @type("boolean") endedEarly: boolean = false;
 }

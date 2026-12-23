@@ -1,6 +1,9 @@
 import { Client } from "@colyseus/core";
 import { GameResult, IMiniGame } from "./IMiniGame";
 import { LobbyState } from "../rooms/schema/LobbyState";
+import { scaleTestDelay } from "../online/onlineTiming";
+import { isFiniteInt } from "../security/numbers";
+import { TapRateLimiter } from "../security/tapRate";
 
 /**
  * GO stays up after playback and before the input countdown.
@@ -42,13 +45,13 @@ export function simonSaysInputSeconds(sequenceLength: number): number {
 }
 
 function armTimeout(callback: () => void, ms: number): ReturnType<typeof setTimeout> {
-  const handle = setTimeout(callback, ms);
+  const handle = setTimeout(callback, scaleTestDelay(ms));
   detach(handle);
   return handle;
 }
 
 function armInterval(callback: () => void, ms: number): ReturnType<typeof setInterval> {
-  const handle = setInterval(callback, ms);
+  const handle = setInterval(callback, scaleTestDelay(ms));
   detach(handle);
   return handle;
 }
@@ -85,6 +88,9 @@ export class SimonSays implements IMiniGame {
   private displayedTimer = CLOCK_HOLD_SECONDS;
   /** Last JSON written to selected players. A rejoin copies this. */
   private latestJson = "";
+  /** Full round state, including the sequence. Never written to clients during input. */
+  private liveData: any = null;
+  private tapRate = new TapRateLimiter();
 
   onInit(state: LobbyState): void {
     this.stopped = false;
@@ -92,6 +98,8 @@ export class SimonSays implements IMiniGame {
     this.runId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
     runIds.set(state, this.runId);
     this.stopTimers();
+    this.tapRate.reset();
+    this.liveData = null;
 
     const activePlayers = state.selectedPlayers.toArray();
     const sequence = [Math.floor(Math.random() * 4)];
@@ -116,13 +124,14 @@ export class SimonSays implements IMiniGame {
   }
 
   onMessage(client: Client, message: any, state: LobbyState): void {
+    if (!message || typeof message !== "object") return;
     if (message.action === "tap") {
       const id = client.sessionId;
-      const firstPlayer = state.players.get(state.selectedPlayers[0]);
-      if (!firstPlayer) return;
+      if (!isFiniteInt(message.color)) return;
+      if (!this.tapRate.allow(id)) return;
 
-      let gameData: any;
-      try { gameData = JSON.parse(firstPlayer.gameData); } catch (e) { return; }
+      const gameData = this.read(state);
+      if (!gameData) return;
 
       if (gameData.isGameOver) return;
       if (gameData.phase !== "go" && gameData.phase !== "input") return;
@@ -232,15 +241,10 @@ export class SimonSays implements IMiniGame {
   }
 
   onPlayerDisconnect(sessionId: string, state: LobbyState): void {
+    this.tapRate.forget(sessionId);
     if (state.selectedPlayers.length === 0) return;
-    const firstPlayer = state.players.get(state.selectedPlayers[0]);
-    if (!firstPlayer) return;
-    let gameData: any;
-    try {
-      gameData = JSON.parse(firstPlayer.gameData);
-    } catch (e) {
-      return;
-    }
+    const gameData = this.read(state);
+    if (!gameData) return;
     gameData.activePlayers = (gameData.activePlayers || []).filter((pId: string) => pId !== sessionId);
     gameData.failedPlayers = (gameData.failedPlayers || []).filter((pId: string) => pId !== sessionId);
     if (gameData.progress) delete gameData.progress[sessionId];
@@ -270,11 +274,13 @@ export class SimonSays implements IMiniGame {
     this.stopped = true;
     this.stopTimers();
 
-    const firstPlayerId = state.selectedPlayers[0];
-    const firstPlayer = state.players.get(firstPlayerId);
-    let gameData: any = {};
-    if (firstPlayer) {
-      try { gameData = JSON.parse(firstPlayer.gameData); } catch (e) {}
+    let gameData: any = this.read(state) ?? {};
+    if (!gameData.winners && !gameData.activePlayers) {
+      const firstPlayerId = state.selectedPlayers[0];
+      const firstPlayer = state.players.get(firstPlayerId);
+      if (firstPlayer) {
+        try { gameData = JSON.parse(firstPlayer.gameData); } catch (e) {}
+      }
     }
 
     const ids = state.selectedPlayers
@@ -502,6 +508,7 @@ export class SimonSays implements IMiniGame {
   }
 
   private read(state: LobbyState): any | null {
+    if (this.liveData && runIds.get(state) === this.runId) return this.liveData;
     const id = state.selectedPlayers[0];
     if (!id) return null;
     const holder = state.players.get(id);
@@ -514,11 +521,28 @@ export class SimonSays implements IMiniGame {
   }
 
   private syncGameData(state: LobbyState, gameData: any) {
-    const dataStr = JSON.stringify(gameData);
+    this.liveData = gameData;
+    const publicData = publicSimonSaysState(gameData);
+    const dataStr = JSON.stringify(publicData);
     this.latestJson = dataStr;
     state.selectedPlayers.forEach(id => {
       const p = state.players.get(id);
       if (p) p.gameData = dataStr;
     });
   }
+}
+
+/**
+ * The client needs the colors while they play back. During input the player
+ * is answering from memory, so the sequence stays on the server.
+ * `@view()` cannot hide fields inside the synced `gameData` JSON string.
+ */
+export function publicSimonSaysState(gameData: any): any {
+  const sequence = Array.isArray(gameData?.sequence) ? gameData.sequence : [];
+  const revealSequence = gameData?.phase === "watch" || gameData?.phase === "go" || gameData?.isGameOver === true;
+  return {
+    ...gameData,
+    sequence: revealSequence ? sequence : undefined,
+    sequenceLength: sequence.length,
+  };
 }

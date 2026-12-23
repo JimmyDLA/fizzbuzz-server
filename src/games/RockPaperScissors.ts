@@ -1,6 +1,7 @@
 import { Client } from "@colyseus/core";
 import { emptyGameResult, GameResult, IMiniGame } from "./IMiniGame";
 import { LobbyState } from "../rooms/schema/LobbyState";
+import { scaleTestDelay } from "../online/onlineTiming";
 
 /**
  * How long a sudden-death throw stays open before a missing pick is resolved.
@@ -115,7 +116,7 @@ export class RockPaperScissors implements IMiniGame {
     this.holdClock(state);
 
     if (this.tieResetTime > 0) {
-      if (Date.now() - this.tieResetTime > TIE_RESET_MS) {
+      if (Date.now() - this.tieResetTime > scaleTestDelay(TIE_RESET_MS)) {
         this.tieResetTime = 0;
         this.broadcast(state, { animationWord: "" });
         this.afterBanner(state);
@@ -166,10 +167,10 @@ export class RockPaperScissors implements IMiniGame {
     const elapsed = Date.now() - this.animationStartTime;
 
     let word = "";
-    if (elapsed < 800) word = "ROCK...";
-    else if (elapsed < 1600) word = "PAPER...";
-    else if (elapsed < 2400) word = "SCISSORS...";
-    else if (elapsed < 3200) word = "SHOOT!";
+    if (elapsed < scaleTestDelay(800)) word = "ROCK...";
+    else if (elapsed < scaleTestDelay(1600)) word = "PAPER...";
+    else if (elapsed < scaleTestDelay(2400)) word = "SCISSORS...";
+    else if (elapsed < scaleTestDelay(3200)) word = "SHOOT!";
     else {
       if (this.revealTime === 0) {
         this.revealTime = Date.now();
@@ -178,7 +179,7 @@ export class RockPaperScissors implements IMiniGame {
         this.broadcast(state, { reveal: true, results, animationWord: "SHOOT!" });
       }
 
-      if (Date.now() - this.revealTime > REVEAL_MS) {
+      if (Date.now() - this.revealTime > scaleTestDelay(REVEAL_MS)) {
         this.resolveLockedThrow(state);
       }
       return;
@@ -318,7 +319,7 @@ export class RockPaperScissors implements IMiniGame {
 
   private openSuddenDeathWindow(): void {
     if (!this.suddenDeath || this.isEnded) return;
-    this.pickDeadline = Date.now() + SUDDEN_DEATH_PICK_MS;
+    this.pickDeadline = Date.now() + scaleTestDelay(SUDDEN_DEATH_PICK_MS);
   }
 
   /**
@@ -384,7 +385,7 @@ export class RockPaperScissors implements IMiniGame {
 
     if (this.suddenDeath || this.regulationExpired) {
       this.suddenDeath = true;
-      this.pickDeadline = Date.now() + SUDDEN_DEATH_PICK_MS;
+      this.pickDeadline = Date.now() + scaleTestDelay(SUDDEN_DEATH_PICK_MS);
       if (state.timer < 1) state.timer = 1;
     }
 
@@ -420,7 +421,7 @@ export class RockPaperScissors implements IMiniGame {
         gameOver: true
       });
       state.timer = 0;
-    }, 2000);
+    }, scaleTestDelay(2000));
   }
 
   private contestants(state: LobbyState): [string, string] | null {

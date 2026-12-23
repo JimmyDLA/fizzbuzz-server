@@ -1,6 +1,7 @@
 import { Client } from "@colyseus/core";
 import { GameResult, IMiniGame } from "./IMiniGame";
 import { LobbyState } from "../rooms/schema/LobbyState";
+import { isFiniteInt, isFiniteNumber } from "../security/numbers";
 
 const NUM_LIGHTS = 50;
 const TARGET_INDEX = 0;
@@ -23,25 +24,24 @@ export class Cyclone implements IMiniGame {
   }
 
   onMessage(client: Client, message: any, state: LobbyState): void {
-    if (message.action === "stop") {
-      if (!this.stoppedPlayers.has(client.sessionId)) {
-        let index = message.index;
-        // Keep it safe
-        if (typeof index !== 'number') index = 25;
-        index = Math.abs(Math.floor(index)) % NUM_LIGHTS;
+    if (!message || typeof message !== "object") return;
+    if (message.action !== "stop") return;
+    if (!state.selectedPlayers.includes(client.sessionId)) return;
+    if (this.stoppedPlayers.has(client.sessionId)) return;
 
-        this.stoppedPlayers.set(client.sessionId, index);
+    const index = readCycloneIndex(message);
+    if (index === null) return;
 
-        const p = state.players.get(client.sessionId);
-        if (p) {
-          p.gameData = JSON.stringify({ stoppedIndex: index });
-        }
+    this.stoppedPlayers.set(client.sessionId, index);
 
-        // Check if all players have stopped
-        if (this.stoppedPlayers.size === this.numPlayers) {
-          state.timer = 1; // Instant transition to end
-        }
-      }
+    const p = state.players.get(client.sessionId);
+    if (p) {
+      p.gameData = JSON.stringify({ stoppedIndex: index });
+    }
+
+    // Check if all players have stopped
+    if (this.stoppedPlayers.size === this.numPlayers) {
+      state.timer = 1; // Instant transition to end
     }
   }
 
@@ -191,4 +191,13 @@ export class Cyclone implements IMiniGame {
       actionScores,
     };
   }
+}
+
+function readCycloneIndex(message: { index?: unknown; angle?: unknown; timestamp?: unknown }): number | null {
+  if (message.timestamp !== undefined) {
+    if (!isFiniteNumber(message.timestamp) || message.timestamp < 0) return null;
+  }
+  const raw = message.index !== undefined ? message.index : message.angle;
+  if (!isFiniteInt(raw) || raw < 0 || raw >= NUM_LIGHTS) return null;
+  return raw;
 }

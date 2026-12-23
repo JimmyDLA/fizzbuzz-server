@@ -60,6 +60,27 @@ FizzBuzz is an interactive multiplayer party game where players connect to a sha
    ```
    The server will typically start on `http://localhost:2567`.
 
+### Simulated online players
+
+Online rooms authenticate with Supabase JWTs. For local harness runs, start the server with `NODE_ENV=test` so `onAuth` accepts test-signed tokens, then connect simulated players:
+
+```bash
+ALLOW_DEV_TOOLS=1 NODE_ENV=test PORT=2567 npm start
+npm run sim -- --players 6 --url ws://localhost:2567 --scenario ready
+```
+
+`--scenario` can be `ready`, `unready`, `leave`, `join-late`, `idle`, or `mixed`. Test-signed tokens are rejected unless `NODE_ENV` is exactly `test`.
+
+### Production
+
+```bash
+npm ci
+npm run build
+NODE_ENV=production npm run start:prod
+```
+
+`PORT` (default `2567`), `NODE_ENV`, and `SHUTDOWN_GRACE_MS` (default `3000`) come from the environment. `GET /health` reports room and player counts and returns `503` once graceful shutdown starts. `GET /privacy` and `GET /account-deletion` serve the public privacy policy and account-deletion pages. Signed-in players delete their account with `DELETE /api/account`. A container image is defined in `Dockerfile` for hosts such as Colyseus Cloud or Fly.io.
+
 ## Architecture Overview
 
 - **`src/rooms/LobbyRoom.ts`**: The core room where all players connect. Handles the wheel spinning, player readiness, mode selections, and phase transitions (chart -> wheel -> ready -> playing -> resolution).
