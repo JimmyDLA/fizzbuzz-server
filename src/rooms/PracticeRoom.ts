@@ -6,7 +6,6 @@ import { MathProblem } from "../games/MathProblem";
 import { HotPotato } from "../games/HotPotato";
 import { LumberCut } from "../games/LumberCut";
 import { Trivia } from "../games/Trivia";
-import { RockPaperScissors } from "../games/RockPaperScissors";
 import { Cyclone } from "../games/Cyclone";
 import { BalloonInflate } from "../games/BalloonInflate";
 import { SimonSays } from "../games/SimonSays";
@@ -43,7 +42,7 @@ export class PracticeRoom extends Room {
     
     // Set game parameters explicitly
     this.state.phase = "playing";
-    this.state.currentGameType = "1v1"; // Mock it as 1v1 for standard behavior
+    this.state.currentGameType = "BR";
     this.state.currentCategory = options.category || "Tapping Race";
     this.state.timer = 10; // Practice duration
 
@@ -89,7 +88,6 @@ export class PracticeRoom extends Room {
       case "Hot Potato": this.activeGame = new HotPotato(); break;
       case "Lumber Cut": this.activeGame = new LumberCut(); break;
       case "Trivia": this.activeGame = new Trivia(); break;
-      case "Rock Paper Scissors": this.activeGame = new RockPaperScissors(); break;
       case "Cyclone": this.activeGame = new Cyclone(); break;
       case "Balloon Inflate": this.activeGame = new BalloonInflate(); break;
       case "Simon Says": this.activeGame = new SimonSays(); break;

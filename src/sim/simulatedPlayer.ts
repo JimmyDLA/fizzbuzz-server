@@ -175,13 +175,6 @@ export class SimulatedPlayer {
       this.room.send("game_action", { action: "pump" });
       return;
     }
-    if (category === "Rock Paper Scissors") {
-      const selected = selectedIds(live);
-      const seat = selected.indexOf(this.room.sessionId);
-      const choice = seat <= 0 ? "rock" : "paper";
-      this.room.send("game_action", { action: "pick", choice });
-      return;
-    }
     if (category === "Stake Your Claim") {
       this.room.send("game_action", { action: "pick", sectionId: this.playIndex % 4 });
       return;

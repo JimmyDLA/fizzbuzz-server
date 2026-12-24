@@ -1,5 +1,5 @@
 /**
- * Fair contestant selection for online 1v1 and 2v2.
+ * Fair contestant selection when a round seats only part of the roster.
  *
  * Players who sat out previous round(s) are chosen before players who just
  * played. Ties among equal sit-out streaks shuffle with `rng`.

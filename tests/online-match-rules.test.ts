@@ -378,30 +378,20 @@ describe("online match rules", () => {
     await pending;
   });
 
-  it("fits 1v1, 2v2, and Battle Royale across 3, 4, 5, 7, 8, and 12 players", () => {
+  it("uses 2v2 only at exactly 4 players and Battle Royale otherwise", () => {
     for (const count of [3, 4, 5, 7, 8, 12]) {
-      const oneVone = bootOnlineRoom();
-      const oneClients = seatPlayers(oneVone, count);
-      startMatch(oneVone, oneClients);
-      withRandom([0, 0], () => {
-        assert.equal(oneVone.startWheelPhase(), true);
-      });
-      assert.equal(oneVone.state.currentGameType, "1v1");
-      assert.equal(oneVone.state.selectedPlayers.length, 2);
-
       const twoVtwo = bootOnlineRoom();
       const twoClients = seatPlayers(twoVtwo, count);
       startMatch(twoVtwo, twoClients);
-      withRandom([0.4, 0], () => {
+      withRandom([0.1, 0], () => {
         assert.equal(twoVtwo.startWheelPhase(), true);
       });
-      if (count < 4) {
-        assert.equal(twoVtwo.state.currentGameType, "1v1");
-        assert.equal(twoVtwo.state.selectedPlayers.length, 2);
-      } else {
+      if (count === 4) {
         assert.equal(twoVtwo.state.currentGameType, "2v2");
-        assert.equal(twoVtwo.state.selectedPlayers.length, 4);
+      } else {
+        assert.equal(twoVtwo.state.currentGameType, "BR");
       }
+      assert.equal(twoVtwo.state.selectedPlayers.length, count);
 
       const battle = bootOnlineRoom();
       const battleClients = seatPlayers(battle, count);

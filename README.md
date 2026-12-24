@@ -2,22 +2,21 @@
 
 The real-time multiplayer backend for **FizzBuzz**, built with [Colyseus](https://colyseus.io/) and Node.js.
 
-FizzBuzz is an interactive multiplayer party game where players connect to a shared lobby, spin the wheel to select a mini-game, and battle it out in 1v1, 2v2, or Battle Royale modes. Winners earn points to climb the leaderboard, while losers are penalized with drinks!
+FizzBuzz is an interactive multiplayer party game where players connect to a shared lobby, spin the wheel to select a mini-game, and battle it out in 2v2 or Battle Royale modes. Winners earn points to climb the leaderboard, while losers are penalized with drinks!
 
 ## Features
 
 - **Real-time State Synchronization:** Powered by Colyseus for ultra-low latency multiplayer game loops.
-- **Dynamic Game Modes:** Supports 1v1, 2v2 Team Battles, and Free-for-all Battle Royale (BR).
+- **Dynamic Game Modes:** Supports 2v2 Team Battles when exactly 4 players are connected, and Free-for-all Battle Royale (BR) otherwise.
 - **Practice Mode:** A dedicated, consequence-free practice state that allows players to try out games together before putting drinks on the line.
-- **13 Interactive Mini-Games:**
+- **12 Interactive Mini-Games:**
   - 🏎️ **Tapping Race**: Mash the button as fast as possible.
   - 🧠 **Trivia**: Answer general knowledge questions correctly.
   - ➕ **Math Problem**: Solve rapid-fire math equations.
   - 🌪️ **Cyclone**: Stop the light exactly on the bullseye.
   - 🎈 **Balloon Inflate**: Pump the balloon to 100% to win—but don't wait too long!
   - 🪓 **Lumber Cut**: Coordinate with a partner to saw logs (2v2 focus).
-  - 🥔 **Hot Potato**: Pass the bomb before it explodes (1v1 focus).
-  - ✂️ **Rock Paper Scissors**: A classic showdown (1v1 focus).
+  - 🥔 **Hot Potato**: Pass the bomb before it explodes.
   - 🔴 **Simon Says**: Repeat a growing sequence of lights and sounds.
   - 🔤 **Scrabble (Anagram Sprint)**: Unscramble letter tiles into valid words.
   - 🎨 **Screen Painting**: Swipe to cover the screen in paint before anyone else.
@@ -86,7 +85,7 @@ NODE_ENV=production npm run start:prod
 - **`src/rooms/LobbyRoom.ts`**: The core room where all players connect. Handles the wheel spinning, player readiness, mode selections, and phase transitions (chart -> wheel -> ready -> playing -> resolution).
 - **Room codes:** Each live lobby gets a unique code from `1000` to `9999`. Reservations are per process, in memory. Running multiple server processes would need a shared store such as Redis or Colyseus presence to guarantee unique codes.
 - **`src/rooms/schema/LobbyState.ts`**: The synchronized schema that tracks the players, scores, active game phase, and practice states.
-- **`src/games/`**: Contains the isolated logic for each of the 13 mini-games, implementing the `IMiniGame` interface for consistent `onInit`, `onMessage`, `onTick`, and `onEnd` lifecycle hooks.
+- **`src/games/`**: Contains the isolated logic for each of the 12 mini-games, implementing the `IMiniGame` interface for consistent `onInit`, `onMessage`, `onTick`, and `onEnd` lifecycle hooks.
 
 ## License
 

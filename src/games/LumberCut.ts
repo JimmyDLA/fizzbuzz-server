@@ -16,7 +16,7 @@ export class LumberCut implements IMiniGame {
       teams.push({ id: "Team 1", members: [players[0], players[1]], pairs: 0, next: 'left' });
       teams.push({ id: "Team 2", members: [players[2], players[3]], pairs: 0, next: 'left' });
     } else {
-      // 1v1 or BR assigns everyone their own isolated solo 'team' container
+      // BR assigns everyone their own isolated solo 'team' container
       players.forEach((p, i) => {
         const playerEntity = state.players.get(p);
         teams.push({ id: playerEntity ? playerEntity.name : `Solo ${i+1}`, members: [p], pairs: 0, next: 'left' });

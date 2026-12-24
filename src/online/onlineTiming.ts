@@ -68,8 +68,6 @@ export function playingTimerSecondsForCategory(category: string, env: NodeJS.Pro
       return 35;
     case "Trivia":
       return 60;
-    case "Rock Paper Scissors":
-      return 60;
     case "Cyclone":
       return 30;
     case "Balloon Inflate":

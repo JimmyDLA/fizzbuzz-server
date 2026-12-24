@@ -68,7 +68,7 @@ function playWildCard(room: LobbyRoom, client: FakeClient): void {
   emit(room, "use_card", client, {
     cardId: "WILD CARD",
     category: "Trivia",
-    type: "1v1",
+    type: "BR",
     selectedPlayers: ["ada", "bea"],
   });
 }
@@ -125,7 +125,7 @@ describe("card lock", { concurrency: 1 }, () => {
       playWildCard(room, ada);
       assert.equal(cardLocked(room), true);
 
-      assert.equal(room.forceWheelPhase("1v1", "Scrabble", ["ada", "bea"]), true);
+      assert.equal(room.forceWheelPhase("BR", "Scrabble", ["ada", "bea"]), true);
       assert.equal(room.state.phase, "wheel");
       assert.equal(room.state.currentCategory, "Scrabble");
       assert.equal(cardLocked(room), true);

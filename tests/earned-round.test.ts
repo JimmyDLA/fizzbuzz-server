@@ -289,7 +289,7 @@ describe("same round rejected, next round allowed", () => {
 
     room.state.phase = "chart";
     const errors: Sent[] = [];
-    play(room, "WILD CARD", "ada", { category: "Trivia", type: "1v1", selectedPlayers: ["ada", "bea"] }, errors);
+    play(room, "WILD CARD", "ada", { category: "Trivia", type: "BR", selectedPlayers: ["ada", "bea"] }, errors);
     assert.deepEqual(hand(player), []);
     assert.equal(errors.length, 0);
     assert.equal(usedEvents(room).length, 1);
@@ -341,7 +341,7 @@ describe("same round rejected, next round allowed", () => {
     assert.deepEqual(rounds(player), [2]);
 
     room.state.roundCount = 1;
-    spin(room, "1v1", "Simon Says");
+    spin(room, "BR", "Simon Says");
     assert.deepEqual(hand(player), ["TURBO", "TURBO"]);
     assert.deepEqual(rounds(player), [2, 1]);
 
@@ -556,7 +556,7 @@ describe("turbo refund", () => {
     assert.deepEqual(hand(player), []);
     assert.equal(JSON.parse(player.activeEffects).turboEarnedRound, 2);
 
-    spin(room, "1v1", "Hot Potato");
+    spin(room, "BR", "Hot Potato");
     assert.deepEqual(hand(player), ["TURBO"]);
     assert.deepEqual(rounds(player), [2]);
     const refunded = JSON.parse(player.activeEffects);
@@ -579,7 +579,7 @@ describe("turbo refund", () => {
     award(room, "ada", "SHIELD");
     player.activeEffects = JSON.stringify({ turbo: true, doublePoints: true });
 
-    spin(room, "1v1", "Hot Potato");
+    spin(room, "BR", "Hot Potato");
     assert.deepEqual(hand(player), ["SHIELD", "TURBO"]);
     assert.deepEqual(rounds(player), [6, 6]);
     const fx = JSON.parse(player.activeEffects);
