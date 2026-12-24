@@ -15,6 +15,7 @@ import {
   type BettingPayoutPayload,
   type BettingRoundPayload,
   isBettingRound,
+  placeWeights,
   splitPot,
   wagerForPoints,
 } from "../src/rooms/betting";
@@ -23,19 +24,20 @@ import { Player } from "../src/rooms/schema/LobbyState";
 
 /**
  * Every 5th round stakes min(3, points), forces Battle Royale, and pays the
- * pot by rank instead of +3. Place weight is squared (1st = n² … last = 1).
- * Drinks still come from the mini-game.
+ * pot by rank instead of +3. Place weight is the Top-Heavy Poker Split for
+ * the table size. Drinks still come from the mini-game.
  */
 
 /** Everyone bets 3. Largest remainder, and a better place wins a remainder tie. */
 const RANK_TABLE: Record<number, number[]> = {
-  2: [5, 1],
-  3: [6, 2, 1],
-  4: [6, 4, 2, 0],
-  5: [7, 4, 3, 1, 0],
-  6: [7, 5, 3, 2, 1, 0],
-  8: [8, 6, 4, 3, 2, 1, 0, 0],
-  12: [8, 7, 6, 4, 4, 3, 2, 1, 1, 0, 0, 0],
+  1: [3],
+  2: [6, 0],
+  3: [7, 2, 0],
+  4: [8, 4, 0, 0],
+  5: [9, 4, 2, 0, 0],
+  6: [11, 5, 2, 0, 0, 0],
+  8: [14, 7, 3, 0, 0, 0, 0, 0],
+  12: [21, 10, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0],
 };
 
 interface Broadcast {
@@ -289,7 +291,7 @@ describe("wagers", () => {
     room.activeGame = new TappingRace();
     room.applyActiveGameResult();
 
-    // Stakes 0, 1, 3 and pot 4. Squared weights 9, 4, 1, so the shares are 3, 1, 0.
+    // Stakes 0, 1, 3 and pot 4. Top-Heavy weights 75, 25, 0, so the shares are 3, 1, 0.
     // Ada put nothing in and still takes the largest share.
     assert.equal(room.state.players.get("ada")?.score, 3);
     assert.equal(room.state.players.get("ada")?.betPayout, 3);
@@ -341,7 +343,7 @@ describe("wagers", () => {
     room.activeGame = new TappingRace();
     room.applyActiveGameResult();
 
-    // Squared weights 4 and 1, pot 1. The winner takes the only coin. Bea nets +0.
+    // Top-Heavy weights 100 and 0, pot 1. The winner takes the only coin. Bea nets +0.
     const bea = room.state.players.get("bea")!;
     const ada = room.state.players.get("ada")!;
     assert.equal(bea.betRank, 2);
@@ -419,7 +421,17 @@ describe("wagers", () => {
 });
 
 describe("pot split", () => {
-  it("matches the rank table for 2, 3, 4, 5, 6, 8, and 12 players", () => {
+  it("uses the Top-Heavy Poker Split weights for each table size", () => {
+    assert.deepEqual(placeWeights(1), [100]);
+    assert.deepEqual(placeWeights(2), [100, 0]);
+    assert.deepEqual(placeWeights(3), [75, 25, 0]);
+    assert.deepEqual(placeWeights(4), [70, 30, 0, 0]);
+    assert.deepEqual(placeWeights(5), [60, 27, 13, 0, 0]);
+    assert.deepEqual(placeWeights(6), [60, 27, 13, 0, 0, 0]);
+    assert.deepEqual(placeWeights(8), [60, 27, 13, 0, 0, 0, 0, 0]);
+  });
+
+  it("matches the rank table for 1, 2, 3, 4, 5, 6, 8, and 12 players", () => {
     for (const [countText, expected] of Object.entries(RANK_TABLE)) {
       const count = Number(countText);
       const shares = splitPot(distinctPlacements(count), count * 3);
@@ -427,6 +439,71 @@ describe("pot split", () => {
       assert.deepEqual(shares.map((share) => share.rank), expected.map((_, index) => index + 1));
       assert.equal(shares.reduce((sum, share) => sum + share.payout, 0), count * 3);
     }
+  });
+
+  it("averages occupied ranks on ties that cross a paid place and a 0% place", () => {
+    const tiedFirst3 = splitPot(
+      [
+        { playerId: "a", standing: 2 },
+        { playerId: "b", standing: 2 },
+        { playerId: "c", standing: 0 },
+      ],
+      9,
+    );
+    // 2-way tie for 1st in 3p averages (75 + 25) / 2 = 50 each. Pot 9 → 4.5 each, leftover to the earlier seat.
+    assert.deepEqual(tiedFirst3.map((share) => share.payout), [5, 4, 0]);
+    assert.deepEqual(tiedFirst3.map((share) => share.rank), [1, 1, 3]);
+    assert.equal(tiedFirst3.reduce((sum, share) => sum + share.payout, 0), 9);
+
+    const tiedSecond4 = splitPot(
+      [
+        { playerId: "a", standing: 4 },
+        { playerId: "b", standing: 3 },
+        { playerId: "c", standing: 3 },
+        { playerId: "d", standing: 1 },
+      ],
+      12,
+    );
+    // 2-way tie for 2nd in 4p averages (30 + 0) / 2 = 15 each.
+    assert.deepEqual(tiedSecond4.map((share) => share.payout), [8, 2, 2, 0]);
+    assert.deepEqual(tiedSecond4.map((share) => share.rank), [1, 2, 2, 4]);
+    assert.equal(tiedSecond4.reduce((sum, share) => sum + share.payout, 0), 12);
+
+    const threeWay = splitPot(
+      [
+        { playerId: "a", standing: 1 },
+        { playerId: "b", standing: 1 },
+        { playerId: "c", standing: 1 },
+      ],
+      9,
+    );
+    // 3-way tie for 1st in 3p averages (75 + 25 + 0) / 3.
+    assert.deepEqual(threeWay.map((share) => share.payout), [3, 3, 3]);
+    assert.equal(threeWay.reduce((sum, share) => sum + share.payout, 0), 9);
+
+    const allWay4 = splitPot(
+      ["a", "b", "c", "d"].map((playerId) => ({ playerId, standing: 0 })),
+      12,
+    );
+    assert.deepEqual(allWay4.map((share) => share.payout), [3, 3, 3, 3]);
+  });
+
+  it("pays 0 to every 0% rank even when largest remainder still has leftover coins", () => {
+    for (const [count, pot] of [[3, 1], [4, 1], [4, 2], [5, 1], [5, 2], [6, 1], [6, 4]] as const) {
+      const shares = splitPot(distinctPlacements(count), pot);
+      const weights = placeWeights(count);
+      for (const share of shares) {
+        if ((weights[share.rank - 1] ?? 0) === 0) {
+          assert.equal(share.payout, 0, `${count}p pot ${pot} rank ${share.rank}`);
+        }
+      }
+      assert.equal(shares.reduce((sum, share) => sum + share.payout, 0), pot, `${count}p pot ${pot} sum`);
+    }
+
+    const four = splitPot(distinctPlacements(4), 1);
+    assert.deepEqual(four.map((share) => share.payout), [1, 0, 0, 0]);
+    const five = splitPot(distinctPlacements(5), 2);
+    assert.deepEqual(five.map((share) => share.payout), [1, 1, 0, 0, 0]);
   });
 
   it("pays a two-way tie for 1st the same amount in both split modes", () => {
@@ -439,10 +516,10 @@ describe("pot split", () => {
     for (const stakes of [undefined, equalStakes]) {
       const small = splitPot(tiedFirst, 3, stakes);
       const large = splitPot(tiedFirst, 6, stakes);
-      // Squared places are 9, 4, 1. a and b average (9+4)/2 = 6.5. Pot 3 floors
+      // Top-Heavy places are 75, 25, 0. a and b average (75+25)/2 = 50. Pot 3 floors
       // to 1, 1, 0. The tie has the larger remainder, so the earlier seat takes the point.
       assert.deepEqual(small.map((share) => share.payout), [2, 1, 0]);
-      // Pot 6 floors to 2, 2, 0. Both leftover points go to the tie.
+      // Pot 6 floors to 3, 3, 0. The pot divides evenly across the tie.
       assert.deepEqual(large.map((share) => share.payout), [3, 3, 0]);
       assert.deepEqual(small.map((share) => share.rank), [1, 1, 3]);
       assert.equal(small.reduce((sum, share) => sum + share.payout, 0), 3);
@@ -466,11 +543,11 @@ describe("pot split", () => {
       standing,
     }));
     const sevenShares = splitPot(seven, 7);
-    assert.deepEqual(sevenShares.map((share) => share.payout), [2, 2, 1, 1, 1, 0, 0]);
+    assert.deepEqual(sevenShares.map((share) => share.payout), [3, 3, 1, 0, 0, 0, 0]);
     assert.equal(sevenShares.reduce((sum, share) => sum + share.payout, 0), 7);
 
-    // Squared weights, largest remainder. The two players tied for 1st each
-    // receive 2 from pot 7. Standings 1, 9, 1, 1, 1, 2, 9, 1, 5, 0, 0.
+    // Top-Heavy weights, largest remainder. The two players tied for 1st each
+    // receive 3 from pot 7. Standings 1, 9, 1, 1, 1, 2, 9, 1, 5, 0, 0.
     const qaStandings = [1, 9, 1, 1, 1, 2, 9, 1, 5, 0, 0];
     const qaShares = splitPot(
       qaStandings.map((standing, index) => ({ playerId: `p${index}`, standing })),
@@ -478,13 +555,13 @@ describe("pot split", () => {
     );
     const qaById = Object.fromEntries(qaShares.map((share) => [share.playerId, share.payout]));
     assert.deepEqual(qaById, {
-      p0: 1,
-      p1: 2,
+      p0: 0,
+      p1: 3,
       p2: 0,
       p3: 0,
       p4: 0,
-      p5: 1,
-      p6: 2,
+      p5: 0,
+      p6: 3,
       p7: 0,
       p8: 1,
       p9: 0,
@@ -497,8 +574,8 @@ describe("pot split", () => {
     assert.ok(Math.abs(qaById.p1 - qaById.p6) <= 1);
     assert.equal(qaShares.reduce((sum, share) => sum + share.payout, 0), 7);
 
-    // A four-way tie averages every squared place weight, so those seats share
-    // it. Pot 2 pays the two earliest seats.
+    // A four-way tie averages the occupied Top-Heavy place weights, so those
+    // seats share it. Pot 2 pays the two earliest seats.
     const fourWay = splitPot(
       [12, 12, 12, 12, 3].map((standing, index) => ({ playerId: `p${index}`, standing })),
       2,
@@ -509,7 +586,7 @@ describe("pot split", () => {
 
     // Unequal stakes stay proportional. a and b are tied, but a staked more.
     const uneven = splitPot(tiedFirst, 6, { a: 3, b: 1, c: 1 });
-    assert.deepEqual(uneven.map((share) => share.payout), [4, 2, 0]);
+    assert.deepEqual(uneven.map((share) => share.payout), [5, 1, 0]);
     assert.equal(uneven.reduce((sum, share) => sum + share.payout, 0), 6);
   });
 
@@ -541,14 +618,14 @@ describe("pot split", () => {
       { playerId: "d", standing: 1 },
     ];
     const shares = splitPot(middle, 8);
-    assert.deepEqual(shares.map((share) => share.payout), [4, 2, 2, 0]);
+    assert.deepEqual(shares.map((share) => share.payout), [6, 1, 1, 0]);
     assert.deepEqual(shares.map((share) => share.rank), [1, 2, 2, 4]);
     assert.equal(shares.reduce((sum, share) => sum + share.payout, 0), 8);
     const weighted = splitPot(middle, 8, { a: 1, b: 1, c: 1, d: 1 });
-    assert.deepEqual(weighted.map((share) => share.payout), [4, 2, 2, 0]);
+    assert.deepEqual(weighted.map((share) => share.payout), [6, 1, 1, 0]);
 
-    // Two pairs. Floors are 2, 2, 0, 0. The lower pair has the larger remainder,
-    // and the one leftover coin goes to the earlier of that pair.
+    // Two pairs. The lower pair occupies 0% ranks, so they stay at 0 even
+    // when a leftover coin is distributed. The earlier of the top pair takes it.
     const pairs = splitPot(
       [
         { playerId: "a", standing: 4 },
@@ -558,12 +635,12 @@ describe("pot split", () => {
       ],
       5,
     );
-    assert.deepEqual(pairs.map((share) => share.payout), [2, 2, 1, 0]);
+    assert.deepEqual(pairs.map((share) => share.payout), [3, 2, 0, 0]);
     assert.deepEqual(pairs.map((share) => share.rank), [1, 1, 3, 3]);
     assert.equal(pairs.reduce((sum, share) => sum + share.payout, 0), 5);
   });
 
-  it("averages the weights of a tie and pays a 2nd-place tie 4, 1, 0 from stakes 3, 2, 0", () => {
+  it("averages the weights of a tie and pays a 2nd-place tie 5, 0, 0 from stakes 3, 2, 0", () => {
     const second = splitPot(
       [
         { playerId: "a", standing: 2 },
@@ -573,7 +650,7 @@ describe("pot split", () => {
       5,
       { a: 3, b: 2, c: 0 },
     );
-    assert.deepEqual(second.map((share) => share.payout), [4, 1, 0]);
+    assert.deepEqual(second.map((share) => share.payout), [5, 0, 0]);
     assert.deepEqual(second.map((share) => share.rank), [1, 2, 2]);
     assert.equal(second.reduce((sum, share) => sum + share.payout, 0), 5);
   });
@@ -591,11 +668,11 @@ describe("pot split", () => {
       18,
     );
     assert.deepEqual(shares.map((share) => ({ id: share.playerId, payout: share.payout, rank: share.rank })), [
-      { id: "a", payout: 6, rank: 1 },
-      { id: "b", payout: 6, rank: 1 },
-      { id: "c", payout: 3, rank: 3 },
-      { id: "d", payout: 2, rank: 4 },
-      { id: "e", payout: 1, rank: 5 },
+      { id: "a", payout: 8, rank: 1 },
+      { id: "b", payout: 8, rank: 1 },
+      { id: "c", payout: 2, rank: 3 },
+      { id: "d", payout: 0, rank: 4 },
+      { id: "e", payout: 0, rank: 5 },
       { id: "f", payout: 0, rank: 6 },
     ]);
 
@@ -619,14 +696,14 @@ describe("pot split", () => {
     assert.deepEqual(tied.map((share) => share.payout), [2, 2, 2]);
     assert.equal(tied.reduce((sum, share) => sum + share.payout, 0), 6);
 
-    // Weights 4 and 1. Pot 5 divides evenly, so both remainders are 0.
+    // Weights 100 and 0. Pot 5 goes entirely to 1st, and both remainders are 0.
     const distinct = splitPot(distinctPlacements(2), 5);
-    assert.deepEqual(distinct.map((share) => share.payout), [4, 1]);
+    assert.deepEqual(distinct.map((share) => share.payout), [5, 0]);
     assert.equal(distinct.reduce((sum, share) => sum + share.payout, 0), 5);
   });
 
   it("weights the share by the stake and pays 0 to a player who staked 0", () => {
-    for (const count of [2, 5, 6, 8, 12]) {
+    for (const count of [1, 2, 5, 6, 8, 12]) {
       const stakes: Record<string, number> = {};
       for (let index = 1; index <= count; index += 1) stakes[`p${index}`] = 3;
       const shares = splitPot(distinctPlacements(count), count * 3, stakes);
@@ -644,7 +721,7 @@ describe("pot split", () => {
       6,
       { a: 3, b: 2, c: 1, d: 0 },
     );
-    assert.deepEqual(mixed.map((share) => share.payout), [4, 2, 0, 0]);
+    assert.deepEqual(mixed.map((share) => share.payout), [5, 1, 0, 0]);
     assert.equal(mixed.reduce((sum, share) => sum + share.payout, 0), 6);
 
     const tied = splitPot(
@@ -658,10 +735,10 @@ describe("pot split", () => {
     );
     assert.deepEqual(tied.map((share) => ({ id: share.playerId, payout: share.payout, rank: share.rank })), [
       { id: "a", payout: 5, rank: 1 },
-      { id: "b", payout: 1, rank: 1 },
-      { id: "c", payout: 1, rank: 3 },
+      { id: "b", payout: 2, rank: 1 },
+      { id: "c", payout: 0, rank: 3 },
     ]);
-    // A worse place who staked more can still be paid more than a better place.
+    // A worse place who staked more can still be paid as much as a better place.
     const skewed = splitPot(
       [
         { playerId: "a", standing: 3 },
@@ -671,7 +748,7 @@ describe("pot split", () => {
       10,
       { a: 1, b: 3, c: 1 },
     );
-    assert.deepEqual(skewed.map((share) => share.payout), [4, 6, 0]);
+    assert.deepEqual(skewed.map((share) => share.payout), [5, 5, 0]);
     assert.equal(skewed.reduce((sum, share) => sum + share.payout, 0), 10);
     assert.equal(tied.reduce((sum, share) => sum + share.payout, 0), 7);
 
@@ -696,7 +773,7 @@ describe("pot split", () => {
       2,
       { a: 2, b: 1 },
     );
-    // Both seats share the average squared weight 2.5. Shares of pot 2 are
+    // Both seats share the average Top-Heavy weight 50. Shares of pot 2 are
     // 4/3 and 2/3, so the stake of 1 has the larger remainder and takes the
     // leftover coin in both orders.
     assert.deepEqual(stake2First.map((share) => share.payout), [1, 1]);
@@ -766,11 +843,12 @@ describe("pot split", () => {
       }));
       const pot = Math.floor(rand() * 40);
       const stakes: Record<string, number> = {};
-      // A board with every stake at 0 has no weight to divide, so redraw until
-      // someone staked. The payouts of that board add up to the pot.
+      // A board whose positive-weight seats all staked 0 has no weight to
+      // divide, so redraw until a paid rank staked. The payouts of that board
+      // add up to the pot.
       do {
         for (const placement of placements) stakes[placement.playerId] = Math.floor(rand() * 4);
-      } while (Object.values(stakes).every((stake) => stake === 0));
+      } while (!hasPositiveWeightStake(placements, stakes));
       const shares = splitPot(placements, pot, stakes);
       assert.equal(
         shares.reduce((sum, share) => sum + share.payout, 0),
@@ -801,9 +879,11 @@ describe("pot split", () => {
       const parts = integerShares(placements, pot, stakes);
       const stakeTotal = Object.values(stakes).reduce((sum, stake) => sum + stake, 0);
       const detail = `trial ${trial} standings ${placements.map((entry) => entry.standing).join(",")} pot ${pot} stakes ${placements.map((entry) => stakes[entry.playerId]).join(",")}`;
-      if (stakeTotal > 0) {
+      if (hasPositiveWeightStake(placements, stakes)) {
         assert.equal(Object.values(before).reduce((sum, payout) => sum + payout, 0), pot, `${detail} sum`);
         assert.equal(Object.values(after).reduce((sum, payout) => sum + payout, 0), pot, `${detail} permuted sum`);
+      } else if (stakeTotal > 0) {
+        assert.equal(Object.values(before).reduce((sum, payout) => sum + payout, 0), 0, `${detail} unpaid ranks`);
       }
       const byStanding = new Map<number, typeof placements>();
       for (const placement of placements) {
@@ -959,6 +1039,7 @@ function integerShares(
     return a.order - b.order;
   });
   const members: Array<{ playerId: string; stake: number; weightNum: number; weightDen: number }> = [];
+  const weights = placeWeights(n);
   let index = 0;
   while (index < ordered.length) {
     let end = index + 1;
@@ -967,7 +1048,7 @@ function integerShares(
     const groupSize = end - index;
     let weightSum = 0;
     for (let offset = 0; offset < groupSize; offset += 1) {
-      weightSum += (n - (rank + offset) + 1) ** 2;
+      weightSum += weights[rank + offset - 1] ?? 0;
     }
     const divisor = gcdInt(weightSum, groupSize);
     for (let cursor = index; cursor < end; cursor += 1) {
@@ -991,6 +1072,35 @@ function integerShares(
     });
   });
   return shares;
+}
+
+function hasPositiveWeightStake(
+  placements: readonly { playerId: string; standing: number }[],
+  stakes: Readonly<Record<string, number>>,
+): boolean {
+  const ordered = placements
+    .map((placement, order) => ({ ...placement, order }))
+    .sort((left, right) => {
+      if (left.standing !== right.standing) return right.standing - left.standing;
+      return left.order - right.order;
+    });
+  const weights = placeWeights(placements.length);
+  let index = 0;
+  while (index < ordered.length) {
+    let end = index + 1;
+    while (end < ordered.length && ordered[end].standing === ordered[index].standing) end += 1;
+    let weightSum = 0;
+    for (let offset = 0; offset < end - index; offset += 1) {
+      weightSum += weights[index + offset] ?? 0;
+    }
+    if (weightSum > 0) {
+      for (let cursor = index; cursor < end; cursor += 1) {
+        if ((stakes[ordered[cursor].playerId] ?? 0) > 0) return true;
+      }
+    }
+    index = end;
+  }
+  return false;
 }
 
 function gcdInt(a: number, b: number): number {
@@ -1029,7 +1139,7 @@ describe("betting round resolution", () => {
     room.activeGame = new TappingRace();
     room.applyActiveGameResult();
 
-    const expected: Record<number, number> = { 60: 7, 50: 5, 40: 3, 30: 2, 20: 1, 10: 0 };
+    const expected: Record<number, number> = { 60: 11, 50: 5, 40: 2, 30: 0, 20: 0, 10: 0 };
     let payoutSum = 0;
     for (const id of ids) {
       const player = room.state.players.get(id)!;
@@ -1041,14 +1151,14 @@ describe("betting round resolution", () => {
       assert.equal(player.drinks, player.gameScore === 60 ? 0 : 1, id);
     }
     assert.equal(payoutSum, 18);
-    assert.equal(room.state.players.get("a")?.score, 13);
+    assert.equal(room.state.players.get("a")?.score, 17);
     const [paid] = events<BettingPayoutPayload>(broadcasts, BETTING_PAYOUT_EVENT);
     assert.equal(paid.reason, "payout");
     assert.equal(paid.pot, 18);
     assert.equal(paid.refunded, false);
 
     room.startResolutionPhase();
-    assert.equal(room.state.players.get("a")?.score, 13, "resolution does not add the normal +3");
+    assert.equal(room.state.players.get("a")?.score, 17, "resolution does not add the normal +3");
     leaveResolution(room, room.clients as unknown as FakeClient[]);
     assert.equal(room.state.phase, "gameover");
     assert.equal(room.state.roundCount, 10);
@@ -1057,7 +1167,7 @@ describe("betting round resolution", () => {
       playerId: entry.playerId,
       score: entry.score,
     }));
-    assert.equal(podium[0].score, 13);
+    assert.equal(podium[0].score, 17);
     assert.ok(podium.every((entry) => entry.score !== 12));
   });
 
@@ -1087,14 +1197,14 @@ describe("betting round resolution", () => {
       const found = [...room.state.players.values()].filter((player) => player.gameScore === gameScore);
       return found.map((player) => player.betPayout).sort((a, b) => b - a);
     };
-    assert.deepEqual(byScore(10), [6, 6]);
-    assert.deepEqual(byScore(8), [3]);
-    assert.deepEqual(byScore(6), [2]);
-    assert.deepEqual(byScore(4), [1]);
+    assert.deepEqual(byScore(10), [8, 8]);
+    assert.deepEqual(byScore(8), [2]);
+    assert.deepEqual(byScore(6), [0]);
+    assert.deepEqual(byScore(4), [0]);
     assert.deepEqual(byScore(2), [0]);
     for (const id of ["ada", "bea"]) {
       const player = room.state.players.get(id)!;
-      assert.equal(player.score, 10 - 3 + 6, `${id} does not get +3 or +6 on top of the pot`);
+      assert.equal(player.score, 10 - 3 + 8, `${id} does not get +3 or +6 on top of the pot`);
       assert.equal(player.drinks, 0);
       assert.equal(player.activeEffects, "");
     }
@@ -1146,16 +1256,18 @@ describe("betting round resolution", () => {
     room.activeGame = new HotPotato();
     room.applyActiveGameResult();
 
-    // Survivors tie for 1st (squared weights 9 and 4, average 6.5). Holder is last (weight 1).
-    // Pot 9 → 4, 4, 1. The old +3 is not added on top.
-    assert.equal(room.state.players.get("ada")?.betPayout, 4);
-    assert.equal(room.state.players.get("ada")?.score, 7);
-    assert.equal(room.state.players.get("ada")?.drinks, 0);
-    assert.equal(room.state.players.get("cal")?.betPayout, 4);
-    assert.equal(room.state.players.get("cal")?.score, 7);
-    assert.equal(room.state.players.get("cal")?.drinks, 0);
-    assert.equal(room.state.players.get("bea")?.betPayout, 1);
-    assert.equal(room.state.players.get("bea")?.score, 4);
+    // Survivors tie for 1st (Top-Heavy weights 75 and 25, average 50). Holder is last (weight 0).
+    // Pot 9 → 5, 4, 0. The leftover coin goes to the earlier survivor. The old +3 is not added on top.
+    const ada = room.state.players.get("ada")!;
+    const cal = room.state.players.get("cal")!;
+    const survivorPays = [ada.betPayout, cal.betPayout].sort((left, right) => right - left);
+    assert.deepEqual(survivorPays, [5, 4]);
+    assert.equal(ada.score, 6 - ada.betWager + ada.betPayout);
+    assert.equal(cal.score, 6 - cal.betWager + cal.betPayout);
+    assert.equal(ada.drinks, 0);
+    assert.equal(cal.drinks, 0);
+    assert.equal(room.state.players.get("bea")?.betPayout, 0);
+    assert.equal(room.state.players.get("bea")?.score, 3);
     assert.equal(room.state.players.get("bea")?.drinks, 1);
     assert.equal(room.state.players.get("bea")?.betRank, 3);
     assert.equal(
@@ -1200,7 +1312,7 @@ describe("betting round resolution", () => {
       room.state.currentCategory = Game === MathProblem ? "Math Problem" : "Trivia";
       room.activeGame = new Game();
       room.applyActiveGameResult();
-      const expected = [6, 4, 2, 0];
+      const expected = [8, 4, 0, 0];
       ["ada", "bea", "cal", "dee"].forEach((id, index) => {
         const player = room.state.players.get(id)!;
         assert.equal(player.betPayout, expected[index], id);
@@ -1294,7 +1406,7 @@ describe("no-action betting refunds", () => {
     }
   });
 
-  it("pays 3, 1, 1 by rank when only the winner cut and the other two tie, including a 0 wager", () => {
+  it("pays 4, 1, 0 by rank when only the winner cut and the other two tie, including a 0 wager", () => {
     const { room } = bootRoom();
     const ada = addPlayer(room, "ada", { score: 3, host: true });
     const bea = addPlayer(room, "bea", { score: 2 });
@@ -1308,15 +1420,15 @@ describe("no-action betting refunds", () => {
     room.activeGame = game;
     room.applyActiveGameResult();
 
-    // Pot 5. Squared weights 9 for 1st and 2.5 for each tied 2nd. Cal wagered 0 and still shares 2nd.
-    assert.equal(room.state.players.get("ada")?.betPayout, 3);
+    // Pot 5. Top-Heavy weights 75 for 1st and 12.5 for each tied 2nd. Cal wagered 0 and still shares 2nd.
+    assert.equal(room.state.players.get("ada")?.betPayout, 4);
     assert.equal(room.state.players.get("bea")?.betPayout, 1);
-    assert.equal(room.state.players.get("cal")?.betPayout, 1);
-    assert.equal(room.state.players.get("ada")?.score, 3);
+    assert.equal(room.state.players.get("cal")?.betPayout, 0);
+    assert.equal(room.state.players.get("ada")?.score, 4);
     assert.equal(room.state.players.get("bea")?.score, 1);
-    assert.equal(room.state.players.get("cal")?.score, 1);
+    assert.equal(room.state.players.get("cal")?.score, 0);
     assert.equal(room.state.players.get("cal")?.betWager, 0);
-    assert.equal(room.state.players.get("cal")?.betNet, 1);
+    assert.equal(room.state.players.get("cal")?.betNet, 0);
     assert.equal(room.state.players.get("ada")?.betRank, 1);
     assert.equal(room.state.players.get("bea")?.betRank, 2);
     assert.equal(room.state.players.get("cal")?.betRank, 2);
@@ -1457,12 +1569,12 @@ describe("no-action betting refunds", () => {
     assert.equal(room.state.players.get("cal")?.gameScore, 0);
     assert.equal(room.state.players.get("ada")?.betRank, 1);
     assert.equal(room.state.players.get("cal")?.betRank, 2);
-    assert.equal(room.state.players.get("ada")?.betPayout, 10);
-    assert.equal(room.state.players.get("cal")?.betPayout, 2);
+    assert.equal(room.state.players.get("ada")?.betPayout, 12);
+    assert.equal(room.state.players.get("cal")?.betPayout, 0);
     assert.equal(room.state.players.get("ada")?.drinks, 0);
     assert.equal(room.state.players.get("cal")?.drinks, 1);
-    assert.equal(room.state.players.get("ada")?.score, 13);
-    assert.equal(room.state.players.get("cal")?.score, 5);
+    assert.equal(room.state.players.get("ada")?.score, 15);
+    assert.equal(room.state.players.get("cal")?.score, 3);
   });
 
   it("ranks a disconnect knockout strictly below the Simon Says survivor", async () => {
@@ -1653,8 +1765,8 @@ describe("grace, abort, and non-betting rounds", () => {
 
     const returned = room.state.players.get("cal")!;
     assert.equal(returned.betRank, 3);
-    assert.equal(returned.betPayout, 1);
-    assert.equal(returned.score, 7);
+    assert.equal(returned.betPayout, 0);
+    assert.equal(returned.score, 6);
     assert.equal(returned.drinks, 1);
     assert.equal(
       ["ada", "bea", "cal"].reduce((sum, id) => sum + (room.state.players.get(id)?.betPayout ?? 0), 0),
@@ -1681,10 +1793,10 @@ describe("grace, abort, and non-betting rounds", () => {
     room.activeGame = new TappingRace();
     room.applyActiveGameResult();
 
-    assert.equal(room.state.players.get("ada")?.betPayout, 7);
-    assert.equal(room.state.players.get("ada")?.score, 13);
-    assert.equal(room.state.players.get("bea")?.betPayout, 2);
-    assert.equal(room.state.players.get("bea")?.score, 8);
+    assert.equal(room.state.players.get("ada")?.betPayout, 9);
+    assert.equal(room.state.players.get("ada")?.score, 15);
+    assert.equal(room.state.players.get("bea")?.betPayout, 0);
+    assert.equal(room.state.players.get("bea")?.score, 6);
     assert.equal(
       (room.state.players.get("ada")?.betPayout ?? 0) + (room.state.players.get("bea")?.betPayout ?? 0),
       9,
@@ -1808,22 +1920,22 @@ describe("grace, abort, and non-betting rounds", () => {
     room.state.currentCategory = "Tapping Race";
     room.activeGame = new TappingRace();
     room.applyActiveGameResult();
-    assert.equal(room.state.players.get("ada")?.score, 11);
-    assert.equal(room.state.players.get("bea")?.score, 7);
+    assert.equal(room.state.players.get("ada")?.score, 12);
+    assert.equal(room.state.players.get("bea")?.score, 6);
     assert.equal(room.state.bettingPot, 6);
 
     room.state.phase = "playing";
     await room.onLeave(bea as unknown as Client, CloseCode.CONSENTED);
     assert.equal(room.state.phase, "chart");
     assert.equal(room.state.bettingPot, 0);
-    assert.equal(room.state.players.get("ada")?.score, 11);
+    assert.equal(room.state.players.get("ada")?.score, 12);
     assert.equal(room.state.players.get("ada")?.betWager, 0);
     assert.equal(room.state.isBettingRound, true);
 
     const cal = addPlayer(room, "cal", { score: 9 });
     spin(room, [ada, cal]);
     assert.equal(room.state.currentGameType, "BR");
-    assert.equal(room.state.players.get("ada")?.score, 8);
+    assert.equal(room.state.players.get("ada")?.score, 9);
     assert.equal(room.state.players.get("ada")?.betWager, 3);
     assert.equal(room.state.players.get("cal")?.betWager, 3);
     assert.equal(room.state.bettingPot, 6);
@@ -1882,8 +1994,8 @@ describe("grace, abort, and non-betting rounds", () => {
     room.applyActiveGameResult();
     const bea = room.state.players.get("bea")!;
     const cal = room.state.players.get("cal")!;
-    assert.equal(bea.betPayout, 7);
-    assert.equal(cal.betPayout, 2);
+    assert.equal(bea.betPayout, 9);
+    assert.equal(cal.betPayout, 0);
     assert.equal(bea.score + cal.score, 21);
   });
 
