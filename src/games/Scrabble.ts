@@ -2,6 +2,13 @@ import { Client } from "@colyseus/core";
 import { GameResult, IMiniGame } from "./IMiniGame";
 import { LobbyState } from "../rooms/schema/LobbyState";
 import englishWords from 'an-array-of-english-words';
+import {
+  connectedSelectedIds,
+  decideHigherTeamScore,
+  is2v2Round,
+  write2v2Result,
+  writeRoundOutcome,
+} from "./team2v2";
 
 // Initialize Dictionary in memory once for instant local validation
 const DICTIONARY = new Set(englishWords.map(w => w.toUpperCase()));
@@ -94,24 +101,20 @@ export class Scrabble implements IMiniGame {
   }
 
   onEnd(state: LobbyState): GameResult {
-    const ids = state.selectedPlayers
-      .toArray()
-      .filter(id => state.players.has(id) && state.players.get(id)?.isConnected);
-    const is2v2 = state.currentGameType === "2v2" && ids.length === 4;
+    const ids = connectedSelectedIds(state);
+    const is2v2 = is2v2Round(state, ids);
 
     const getScore = (id: string) => state.players.get(id)?.gameScore || 0;
     
     let winners: string[] = [];
     let tiedIds: string[] = [];
+    const t1Score = is2v2 ? getScore(ids[0]) + getScore(ids[1]) : 0;
+    const t2Score = is2v2 ? getScore(ids[2]) + getScore(ids[3]) : 0;
     
     if (is2v2) {
-      const t1Score = getScore(ids[0]) + getScore(ids[1]);
-      const t2Score = getScore(ids[2]) + getScore(ids[3]);
-      if (t1Score > t2Score && t1Score > 0) winners = [ids[0], ids[1]];
-      else if (t2Score > t1Score && t2Score > 0) winners = [ids[2], ids[3]];
-      else if (t1Score === t2Score && t1Score > 0) winners = [...ids]; // Tie with points
-      else winners = []; // Nobody found words -> everyone loses!
-      if (t1Score === t2Score && t1Score > 0) tiedIds = [...winners];
+      const decided = decideHigherTeamScore(ids, t1Score, t2Score);
+      winners = decided.winners;
+      tiedIds = decided.tiedIds;
     } else {
       let maxScore = -1;
       ids.forEach(id => {
@@ -128,44 +131,38 @@ export class Scrabble implements IMiniGame {
       if (winners.length > 1) tiedIds = [...winners];
     }
 
-    state.lastWinners.clear();
-    state.lastLosers.clear();
+    writeRoundOutcome(state, ids, winners);
 
-    winners.forEach(id => {
-      state.lastWinners.push(id);
-    });
+    if (is2v2) {
+      write2v2Result(state, {
+        type: "leaderboard",
+        title: "Scrabble Results",
+        state,
+        ids,
+        team1Score: t1Score,
+        team2Score: t2Score,
+        team1ScoreLabel: `${t1Score} Team Points`,
+        team2ScoreLabel: `${t2Score} Team Points`,
+        winners,
+      });
+    } else {
+      const leaderboard = ids.map(id => {
+        const p = state.players.get(id);
+        return {
+          playerId: id,
+          playerName: p?.name || "Unknown",
+          scoreValue: p?.gameScore || 0,
+          scoreLabel: `${p?.gameScore || 0} Points`,
+          isWinner: winners.includes(id)
+        };
+      }).sort((a, b) => b.scoreValue - a.scoreValue);
 
-    ids.forEach(id => {
-      if (!winners.includes(id)) {
-        state.lastLosers.push(id);
-      }
-    });
-
-    const leaderboard = ids.map(id => {
-      const p = state.players.get(id);
-      const isWinner = winners.includes(id);
-      
-      let teamScoreLabel = "";
-      if (is2v2) {
-        const isTeam1 = id === ids[0] || id === ids[1];
-        const teamScore = isTeam1 ? getScore(ids[0]) + getScore(ids[1]) : getScore(ids[2]) + getScore(ids[3]);
-        teamScoreLabel = ` (Team: ${teamScore})`;
-      }
-
-      return {
-        playerId: id,
-        playerName: p?.name || "Unknown",
-        scoreValue: p?.gameScore || 0,
-        scoreLabel: `${p?.gameScore || 0} Points${teamScoreLabel}`,
-        isWinner
-      };
-    }).sort((a, b) => b.scoreValue - a.scoreValue);
-
-    state.lastGameResult = JSON.stringify({
-      type: "leaderboard",
-      title: "Scrabble Results",
-      leaderboard
-    });
+      state.lastGameResult = JSON.stringify({
+        type: "leaderboard",
+        title: "Scrabble Results",
+        leaderboard
+      });
+    }
 
     const actionScores: Record<string, number> = {};
     ids.forEach(id => {

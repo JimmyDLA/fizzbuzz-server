@@ -14,6 +14,7 @@ import { ScreenPainting } from "../games/ScreenPainting";
 import { Perfection } from "../games/Perfection";
 import { StakeYourClaim } from "../games/StakeYourClaim";
 import { applyDoublePoints, applyNoActionRound, scoreGameResult } from "./scoring";
+import { apply2v2WinnerSafetyNet } from "../games/team2v2";
 import {
   BETTING_PAYOUT_EVENT,
   BETTING_ROUND_EVENT,
@@ -62,8 +63,8 @@ import { redactSensitiveForLog } from "../security/redactSensitive";
 export const GAME_TYPES = ["2v2", "BR"] as const;
 export const CATEGORIES = ["Tapping Race", "Math Problem", "Hot Potato", "Lumber Cut", "Trivia", "Cyclone", "Balloon Inflate", "Simon Says", "Scrabble", "Screen Painting", "Perfection", "Stake Your Claim"];
 const EXCLUDED_TURBO_GAMES = ["Hot Potato", "Simon Says"];
-/** Mini-games that stay Battle Royale when the wheel or a client asks for 2v2. Screen Painting has no team scoring, so it falls back with the other race and elimination games. */
-export const NON_2V2_CATEGORIES = ["Hot Potato", "Simon Says", "Perfection", "Screen Painting"];
+/** Mini-games that stay Battle Royale when the wheel or a client asks for 2v2. */
+export const NON_2V2_CATEGORIES = ["Hot Potato", "Perfection"];
 
 /**
  * Dev-only host tools (`dev_start_wheel`, `dev_award_card`, `dev_force_betting`).
@@ -2138,7 +2139,7 @@ export class LobbyRoom extends Room {
    */
   applyActiveGameResult() {
     if (!this.activeGame) return;
-    const result = this.activeGame.onEnd(this.state);
+    const result = apply2v2WinnerSafetyNet(this.state, this.activeGame.onEnd(this.state));
     if (this.roundWillBeBetting()) {
       this.state.isBettingRound = true;
       if (!this.bettingLocked) this.lockBettingStakes();

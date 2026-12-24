@@ -500,12 +500,25 @@ describe("Stake Your Claim rounds", { concurrency: false }, () => {
       gameScores: { a: 5, b: 3, c: 1, d: 1 },
       result: {
         type: "leaderboard",
+        mode: "2v2",
         title: "Stake Your Claim",
-        leaderboard: [
-          { playerId: "a", playerName: "Ada", scoreValue: 8, scoreLabel: "8 Team Points (5 Individually)", isWinner: true },
-          { playerId: "b", playerName: "Bea", scoreValue: 8, scoreLabel: "8 Team Points (3 Individually)", isWinner: true },
-          { playerId: "c", playerName: "Cal", scoreValue: 2, scoreLabel: "2 Team Points (1 Individually)", isWinner: false },
-          { playerId: "d", playerName: "Dee", scoreValue: 2, scoreLabel: "2 Team Points (1 Individually)", isWinner: false },
+        teams: [
+          {
+            teamIndex: 0,
+            teamLabel: "TEAM 1",
+            members: [{ playerId: "a", playerName: "Ada" }, { playerId: "b", playerName: "Bea" }],
+            teamScore: 8,
+            teamScoreLabel: "8 Team Points",
+            isWinner: true,
+          },
+          {
+            teamIndex: 1,
+            teamLabel: "TEAM 2",
+            members: [{ playerId: "c", playerName: "Cal" }, { playerId: "d", playerName: "Dee" }],
+            teamScore: 2,
+            teamScoreLabel: "2 Team Points",
+            isWinner: false,
+          },
         ],
       },
     });

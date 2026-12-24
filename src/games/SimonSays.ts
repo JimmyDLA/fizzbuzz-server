@@ -4,6 +4,13 @@ import { LobbyState } from "../rooms/schema/LobbyState";
 import { scaleTestDelay } from "../online/onlineTiming";
 import { isFiniteInt } from "../security/numbers";
 import { TapRateLimiter } from "../security/tapRate";
+import {
+  connectedSelectedIds,
+  decideHigherTeamScore,
+  is2v2Round,
+  write2v2Result,
+  writeRoundOutcome,
+} from "./team2v2";
 
 /**
  * GO stays up after playback and before the input countdown.
@@ -283,54 +290,66 @@ export class SimonSays implements IMiniGame {
       }
     }
 
-    const ids = state.selectedPlayers
-      .toArray()
-      .filter(id => state.players.has(id) && state.players.get(id)?.isConnected);
-    let winners: string[] = gameData.winners || [];
+    const ids = connectedSelectedIds(state);
+    const is2v2 = is2v2Round(state, ids);
+    const scoreOf = (id: string) => state.players.get(id)?.gameScore || 0;
 
-    // Room timer expired before winners were set. Players still in who have
-    // survived a round share the win. Round 0 (nobody has survived a round)
-    // drinks everyone. Simon Says does not report actionScores: elimination
-    // and outlasting decide the result, including when every gameScore is 0.
-    if (winners.length === 0 && gameData.activePlayers && gameData.activePlayers.length > 0) {
-      const active: string[] = gameData.activePlayers;
-      const survivedARound = active.some((id: string) => (state.players.get(id)?.gameScore || 0) > 0);
-      if (survivedARound) winners = [...active];
-    }
+    let winners: string[] = [];
+    let tiedIds: string[] = [];
 
-    const tiedIds = winners.length > 1 ? [...winners] : [];
+    if (is2v2) {
+      const t1Score = scoreOf(ids[0]) + scoreOf(ids[1]);
+      const t2Score = scoreOf(ids[2]) + scoreOf(ids[3]);
+      const decided = decideHigherTeamScore(ids, t1Score, t2Score);
+      winners = decided.winners;
+      tiedIds = decided.tiedIds;
+      writeRoundOutcome(state, ids, winners);
+      write2v2Result(state, {
+        type: "leaderboard",
+        title: "Simon Says Results",
+        state,
+        ids,
+        team1Score: t1Score,
+        team2Score: t2Score,
+        team1ScoreLabel: `Survived ${t1Score} Rounds`,
+        team2ScoreLabel: `Survived ${t2Score} Rounds`,
+        winners,
+      });
+    } else {
+      winners = gameData.winners || [];
 
-    state.lastWinners.clear();
-    state.lastLosers.clear();
-
-    winners.forEach(id => {
-      state.lastWinners.push(id);
-    });
-
-    ids.forEach(id => {
-      if (!winners.includes(id)) {
-        state.lastLosers.push(id);
+      // Room timer expired before winners were set. Players still in who have
+      // survived a round share the win. Round 0 (nobody has survived a round)
+      // drinks everyone. Simon Says does not report actionScores: elimination
+      // and outlasting decide the result, including when every gameScore is 0.
+      if (winners.length === 0 && gameData.activePlayers && gameData.activePlayers.length > 0) {
+        const active: string[] = gameData.activePlayers;
+        const survivedARound = active.some((id: string) => (state.players.get(id)?.gameScore || 0) > 0);
+        if (survivedARound) winners = [...active];
       }
-    });
 
-    const leaderboard = ids.map(id => {
-      const p = state.players.get(id);
-      const isWinner = winners.includes(id);
-      const rounds = p?.gameScore || 0;
-      return {
-        playerId: id,
-        playerName: p?.name || "Unknown",
-        scoreValue: rounds,
-        scoreLabel: `Survived ${rounds} Rounds`,
-        isWinner
-      };
-    }).sort((a, b) => b.scoreValue - a.scoreValue);
+      tiedIds = winners.length > 1 ? [...winners] : [];
+      writeRoundOutcome(state, ids, winners);
 
-    state.lastGameResult = JSON.stringify({
-      type: "leaderboard",
-      title: "Simon Says Results",
-      leaderboard
-    });
+      const leaderboard = ids.map(id => {
+        const p = state.players.get(id);
+        const isWinner = winners.includes(id);
+        const rounds = p?.gameScore || 0;
+        return {
+          playerId: id,
+          playerName: p?.name || "Unknown",
+          scoreValue: rounds,
+          scoreLabel: `Survived ${rounds} Rounds`,
+          isWinner
+        };
+      }).sort((a, b) => b.scoreValue - a.scoreValue);
+
+      state.lastGameResult = JSON.stringify({
+        type: "leaderboard",
+        title: "Simon Says Results",
+        leaderboard
+      });
+    }
 
     return {
       winners: state.lastWinners.toArray(),

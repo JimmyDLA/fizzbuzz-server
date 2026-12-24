@@ -2,6 +2,13 @@ import { Client } from "@colyseus/core";
 import { GameResult, IMiniGame, emptyGameResult } from "./IMiniGame";
 import { LobbyState } from "../rooms/schema/LobbyState";
 import { scaleTestDelay } from "../online/onlineTiming";
+import {
+  connectedSelectedIds,
+  decideHigherTeamScore,
+  is2v2Round,
+  write2v2Result,
+  writeRoundOutcome,
+} from "./team2v2";
 
 /**
  * Stake Your Claim.
@@ -560,22 +567,20 @@ export class StakeYourClaim implements IMiniGame {
     }
     this.release(state);
 
-    const ids = state.selectedPlayers
-      .toArray()
-      .filter((id) => state.players.has(id) && state.players.get(id)?.isConnected);
+    const ids = connectedSelectedIds(state);
     if (ids.length === 0) return emptyGameResult();
 
     const scoreOf = (id: string) => state.players.get(id)?.gameScore || 0;
-    const is2v2 = state.currentGameType === "2v2" && ids.length === 4;
+    const is2v2 = is2v2Round(state, ids);
     let winners: string[] = [];
     let tiedIds: string[] = [];
+    const team1 = is2v2 ? scoreOf(ids[0]) + scoreOf(ids[1]) : 0;
+    const team2 = is2v2 ? scoreOf(ids[2]) + scoreOf(ids[3]) : 0;
 
     if (is2v2) {
-      const team1 = scoreOf(ids[0]) + scoreOf(ids[1]);
-      const team2 = scoreOf(ids[2]) + scoreOf(ids[3]);
-      if (team1 >= team2 && team1 > 0) winners.push(ids[0], ids[1]);
-      if (team2 >= team1 && team2 > 0) winners.push(ids[2], ids[3]);
-      if (team1 === team2 && team1 > 0) tiedIds = [...winners];
+      const decided = decideHigherTeamScore(ids, team1, team2);
+      winners = decided.winners;
+      tiedIds = decided.tiedIds;
     } else {
       let maxScore = 0;
       ids.forEach((id) => {
@@ -590,39 +595,39 @@ export class StakeYourClaim implements IMiniGame {
       if (winners.length > 1) tiedIds = [...winners];
     }
 
-    state.lastWinners.clear();
-    state.lastLosers.clear();
-    winners.forEach((id) => state.lastWinners.push(id));
-    ids.forEach((id) => {
-      if (!winners.includes(id)) state.lastLosers.push(id);
-    });
+    writeRoundOutcome(state, ids, winners);
 
-    const team1 = is2v2 ? scoreOf(ids[0]) + scoreOf(ids[1]) : 0;
-    const team2 = is2v2 ? scoreOf(ids[2]) + scoreOf(ids[3]) : 0;
-    const leaderboard = ids.map((id) => {
-      const player = state.players.get(id);
-      const individual = scoreOf(id);
-      let scoreValue = individual;
-      let scoreLabel = `${individual} Points`;
-      if (is2v2) {
-        const onTeam1 = id === ids[0] || id === ids[1];
-        scoreValue = onTeam1 ? team1 : team2;
-        scoreLabel = `${scoreValue} Team Points (${individual} Individually)`;
-      }
-      return {
-        playerId: id,
-        playerName: player?.name || "Unknown",
-        scoreValue,
-        scoreLabel,
-        isWinner: winners.includes(id),
-      };
-    }).sort((a, b) => b.scoreValue - a.scoreValue);
+    if (is2v2) {
+      write2v2Result(state, {
+        type: "leaderboard",
+        title: "Stake Your Claim",
+        state,
+        ids,
+        team1Score: team1,
+        team2Score: team2,
+        team1ScoreLabel: `${team1} Team Points`,
+        team2ScoreLabel: `${team2} Team Points`,
+        winners,
+      });
+    } else {
+      const leaderboard = ids.map((id) => {
+        const player = state.players.get(id);
+        const individual = scoreOf(id);
+        return {
+          playerId: id,
+          playerName: player?.name || "Unknown",
+          scoreValue: individual,
+          scoreLabel: `${individual} Points`,
+          isWinner: winners.includes(id),
+        };
+      }).sort((a, b) => b.scoreValue - a.scoreValue);
 
-    state.lastGameResult = JSON.stringify({
-      type: "leaderboard",
-      title: "Stake Your Claim",
-      leaderboard,
-    });
+      state.lastGameResult = JSON.stringify({
+        type: "leaderboard",
+        title: "Stake Your Claim",
+        leaderboard,
+      });
+    }
 
     const actionScores: Record<string, number> = {};
     ids.forEach((id) => {
