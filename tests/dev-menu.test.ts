@@ -18,7 +18,6 @@ const MENU_CATEGORIES = [
   "Hot Potato",
   "Lumber Cut",
   "Trivia",
-  "Rock Paper Scissors",
   "Cyclone",
   "Balloon Inflate",
   "Simon Says",
@@ -171,7 +170,7 @@ describe("dev menu", { concurrency: 1 }, () => {
         room.state.wheelLanded = true;
         const play = () => emit(room, "use_card", "bea", {
           cardId,
-          ...(cardId === "WILD CARD" ? { category: "Trivia", type: "1v1", selectedPlayers: ["ada", "bea"] } : {}),
+          ...(cardId === "WILD CARD" ? { category: "Trivia", type: "BR", selectedPlayers: ["ada", "bea"] } : {}),
         });
         if (cardId === "RESPIN" || cardId === "WILD CARD") withoutAnimationTimers(play);
         else play();
@@ -202,7 +201,7 @@ describe("dev menu", { concurrency: 1 }, () => {
   });
 
   for (const category of MENU_CATEGORIES) {
-    it(`force-starts 1v1 ${category} for the selected players`, () => {
+    it(`force-starts BR ${category} for every connected player`, () => {
       withDevTools(() => {
         const { room } = chart(["ada", "bea", "cal"]);
         emit(room, "dev_start_wheel", "ada", {
@@ -211,15 +210,15 @@ describe("dev menu", { concurrency: 1 }, () => {
           selectedPlayers: ["ada", "bea"],
         });
         assert.equal(room.state.phase, "wheel");
-        assert.equal(room.state.currentGameType, "1v1");
+        assert.equal(room.state.currentGameType, "BR");
         assert.equal(room.state.currentCategory, category);
-        assert.deepEqual(room.state.selectedPlayers.toArray(), ["ada", "bea"]);
+        assert.deepEqual(room.state.selectedPlayers.toArray().slice().sort(), ["ada", "bea", "cal"]);
         assert.equal(room.state.bettingPot, 0);
       });
     });
   }
 
-  it("force-starts 2v2 and BR with the requested roster", () => {
+  it("force-starts 2v2 and BR with every connected player", () => {
     withDevTools(() => {
       const { room } = chart(["ada", "bea", "cal", "dee"]);
       emit(room, "dev_start_wheel", "ada", {
@@ -229,7 +228,7 @@ describe("dev menu", { concurrency: 1 }, () => {
       });
       assert.equal(room.state.currentGameType, "2v2");
       assert.equal(room.state.currentCategory, "Tapping Race");
-      assert.deepEqual(room.state.selectedPlayers.toArray(), ["ada", "bea", "cal", "dee"]);
+      assert.deepEqual(room.state.selectedPlayers.toArray().slice().sort(), ["ada", "bea", "cal", "dee"]);
 
       room.state.phase = "chart";
       emit(room, "dev_start_wheel", "ada", {
@@ -240,11 +239,11 @@ describe("dev menu", { concurrency: 1 }, () => {
       assert.equal(room.state.phase, "wheel");
       assert.equal(room.state.currentGameType, "BR");
       assert.equal(room.state.currentCategory, "Hot Potato");
-      assert.deepEqual(room.state.selectedPlayers.toArray(), ["ada", "bea", "cal"]);
+      assert.deepEqual(room.state.selectedPlayers.toArray().slice().sort(), ["ada", "bea", "cal", "dee"]);
     });
   });
 
-  it("keeps a dev 1v1 on a betting round and still forces the real wheel to Battle Royale", () => {
+  it("coerces a dev 1v1 on a betting round to Battle Royale with everyone", () => {
     withDevTools(() => {
       const { room } = chart(["ada", "bea", "cal"]);
       room.state.roundCount = 4;
@@ -255,13 +254,13 @@ describe("dev menu", { concurrency: 1 }, () => {
         category: "Trivia",
         selectedPlayers: ["ada", "bea"],
       });
-      assert.equal(room.state.currentGameType, "1v1");
+      assert.equal(room.state.currentGameType, "BR");
       assert.equal(room.state.currentCategory, "Trivia");
-      assert.deepEqual(room.state.selectedPlayers.toArray(), ["ada", "bea"]);
+      assert.deepEqual(room.state.selectedPlayers.toArray().slice().sort(), ["ada", "bea", "cal"]);
       assert.equal(room.state.players.get("ada")?.score, 6);
       assert.equal(room.state.players.get("bea")?.score, 6);
-      assert.equal(room.state.players.get("cal")?.score, 9);
-      assert.equal(room.state.bettingPot, 6);
+      assert.equal(room.state.players.get("cal")?.score, 6);
+      assert.equal(room.state.bettingPot, 9);
 
       const normal = chart(["ada", "bea", "cal"]);
       normal.room.state.roundCount = 4;
@@ -285,7 +284,7 @@ describe("dev menu", { concurrency: 1 }, () => {
         emit(room, "dev_award_card", "ada", { targetPlayerId: "bea", cardId });
       }
       emit(room, "dev_start_wheel", "ada", {
-        type: "1v1",
+        type: "BR",
         category: "Trivia",
         selectedPlayers: ["ada", "bea"],
       });
@@ -310,7 +309,7 @@ describe("dev menu", { concurrency: 1 }, () => {
       const { room } = chart(["ada", "bea"]);
       emit(room, "dev_award_card", "bea", { cardId: "SHIELD" });
       emit(room, "dev_start_wheel", "bea", {
-        type: "1v1",
+        type: "BR",
         category: "Trivia",
         selectedPlayers: ["ada", "bea"],
       });
@@ -318,7 +317,7 @@ describe("dev menu", { concurrency: 1 }, () => {
       assert.equal(room.state.phase, "chart");
 
       emit(room, "dev_start_wheel", "ada", {
-        type: "1v1",
+        type: "BR",
         category: "Trivia",
         selectedPlayers: ["ada", "bea"],
       });
@@ -328,7 +327,7 @@ describe("dev menu", { concurrency: 1 }, () => {
         category: "Cyclone",
         selectedPlayers: ["ada", "bea"],
       });
-      assert.equal(room.state.currentGameType, "1v1");
+      assert.equal(room.state.currentGameType, "BR");
       assert.equal(room.state.currentCategory, "Trivia");
       emit(room, "dev_award_card", "ada", { cardId: "TURBO" });
       assert.deepEqual(cards(room, "ada"), ["TURBO"]);

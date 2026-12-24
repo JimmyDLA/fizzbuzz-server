@@ -13,10 +13,8 @@ export interface GameResult {
   losers: string[];
   /**
    * Players who shared the decisive tie.
-   * Non-RPS score ties list the players who all win. A finished RPS match has
-   * one winner and one loser; tied throws are replayed and are not reported
-   * here. Screen Painting lists everyone at the top coverage, while only the
-   * earliest selected id is a winner.
+   * Score ties list the players who all win. Screen Painting lists everyone
+   * at the top coverage, while only the earliest selected id is a winner.
    * A no-action round leaves this empty.
    */
   tiedIds: string[];
@@ -25,7 +23,7 @@ export interface GameResult {
    * LobbyRoom forces every contestant to drink, with no winners, only when
    * every connected contestant is listed and every score is 0. Any score above
    * 0 leaves the game's winners, losers, and ties as reported.
-   * Hot Potato, Rock Paper Scissors, and Simon Says omit this.
+   * Hot Potato and Simon Says omit this.
    */
   actionScores?: Record<string, number>;
 }

@@ -31,7 +31,7 @@ import { client, makeState, player, withClock } from "./helpers";
 
 function pair(category: string) {
   return makeState({
-    type: "1v1",
+    type: "BR",
     category,
     players: [
       { id: "a", name: "Ada" },

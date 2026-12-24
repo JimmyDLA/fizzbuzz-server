@@ -242,7 +242,7 @@ describe("dev force betting", { concurrency: 1 }, () => {
       const forced = chart(["ada", "bea", "cal"]);
       emit(forced.room, "dev_force_betting", "ada");
       emit(forced.room, "dev_start_wheel", "ada", {
-        type: "1v1",
+        type: "BR",
         category: "Trivia",
         selectedPlayers: ["ada", "bea"],
       });
@@ -258,7 +258,7 @@ describe("dev force betting", { concurrency: 1 }, () => {
 
       const wheel = chart(["ada", "bea", "cal"]);
       emit(wheel.room, "dev_force_betting", "ada");
-      assert.equal(wheel.room.forceWheelPhase("1v1", "Scrabble", ["ada", "bea"]), true);
+      assert.equal(wheel.room.forceWheelPhase("BR", "Scrabble", ["ada", "bea"]), true);
       assert.equal(wheel.room.state.currentGameType, "BR");
       assert.equal(wheel.room.state.currentCategory, "Scrabble");
       assert.deepEqual(wheel.room.state.selectedPlayers.toArray().slice().sort(), ["ada", "bea", "cal"]);

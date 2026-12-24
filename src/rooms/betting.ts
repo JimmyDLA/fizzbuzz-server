@@ -81,7 +81,7 @@ export interface PayoutShare {
  * `applyNoActionRound` has already turned an all-zero `actionScores` report
  * into this shape (Lumber Cut with no finished cut, Turbo on a blank board).
  * A game that already reports no winners (a zero board, a Simon Says round-0
- * timeout, an RPS tie) refunds the same way. Drinks still apply.
+ * timeout) refunds the same way. Drinks still apply.
  */
 export function isNoActionResult(result: GameResult): boolean {
   return result.winners.length === 0;
@@ -144,8 +144,7 @@ function placementRows(lastGameResult: string): LeaderboardRow[] | null {
     if (!parsed) return null;
     // Tapping, Cyclone, Lumber, Balloon, Simon, Scrabble, Screen Painting,
     // Perfection, and Stake Your Claim report scoreValue on leaderboard.
-    // Math and Trivia report it on timeline. Hot Potato and Rock Paper
-    // Scissors have no scoreValue.
+    // Math and Trivia report it on timeline. Hot Potato has no scoreValue.
     for (const key of ["leaderboard", "timeline"] as const) {
       const rows = parsed[key];
       if (!Array.isArray(rows)) continue;

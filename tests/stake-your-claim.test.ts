@@ -78,7 +78,7 @@ function pair(): LobbyState {
   return seat([
     { id: "a", name: "Ada" },
     { id: "b", name: "Bea" },
-  ], "1v1");
+  ], "BR");
 }
 
 function read(state: LobbyState, id = state.selectedPlayers[0]): any {
@@ -649,7 +649,7 @@ describe("Stake Your Claim wheel", () => {
     room.state.phase = "chart";
 
     const random = Math.random;
-    const rolls = [0.5, 0.999];
+    const rolls = [0.1, 0.999];
     let roll = 0;
     Math.random = () => rolls[Math.min(roll++, rolls.length - 1)];
     try {

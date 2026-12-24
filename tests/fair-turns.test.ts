@@ -73,7 +73,7 @@ describe("fair contestant selection", () => {
     assert.deepEqual(picked.slice().sort(), ["c", "d"]);
   });
 
-  it("keeps 3, 7, and 12 player 1v1 rotations fair across 10 rounds", () => {
+  it("keeps 3, 7, and 12 player two-seat rotations fair across 10 rounds", () => {
     for (const count of [3, 7, 12]) {
       const { picks, sitOuts } = simulateRounds(count, 2, 10, 20 + count);
       assert.equal(picks.length, 10);

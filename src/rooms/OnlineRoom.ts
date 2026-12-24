@@ -5,7 +5,6 @@ import { MAX_ROOM_PLAYERS, countConnectedPlayers } from "./connectedPlayers";
 import { DEFAULT_TOTAL_ROUNDS } from "./matchLength";
 import {
   applyFairTurnRound,
-  pickFairContestants,
   type FairTurnRecord,
 } from "../online/fairTurns";
 import {
@@ -467,22 +466,6 @@ export class OnlineRoom extends LobbyRoom {
     this.syncInMatchReadyGate();
   }
 
-  protected pickWheelContestants(contestantIds: string[], requiredPlayers: number): string[] {
-    if (requiredPlayers >= contestantIds.length) return [...contestantIds];
-    const keyed = contestantIds.map((sessionId) => {
-      const key = this.fairTurnKey(sessionId);
-      const record = this.fairTurnRecords.get(key);
-      return {
-        sessionId,
-        id: key,
-        sitOutStreak: record?.sitOutStreak ?? 0,
-        lastPlayedRound: record?.lastPlayedRound ?? 0,
-      };
-    });
-    const pickedKeys = new Set(pickFairContestants(keyed, requiredPlayers));
-    return keyed.filter((player) => pickedKeys.has(player.id)).map((player) => player.sessionId);
-  }
-
   protected onWheelContestantsChosen(): void {
     this.recordFairTurns();
     this.syncInMatchReadyGate();
@@ -877,11 +860,6 @@ export class OnlineRoom extends LobbyRoom {
   private isInMatchReadyGate(): boolean {
     const phase = this.state?.phase;
     return phase === "chart" || phase === "wheel";
-  }
-
-  private fairTurnKey(sessionId: string): string {
-    const player = this.state?.players.get(sessionId);
-    return player?.userId || this.onlineSeats.get(sessionId)?.userId || sessionId;
   }
 
   private recordFairTurns(): void {

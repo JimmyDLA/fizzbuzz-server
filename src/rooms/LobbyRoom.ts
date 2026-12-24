@@ -6,7 +6,6 @@ import { MathProblem } from "../games/MathProblem";
 import { HotPotato } from "../games/HotPotato";
 import { LumberCut } from "../games/LumberCut";
 import { Trivia } from "../games/Trivia";
-import { RockPaperScissors } from "../games/RockPaperScissors";
 import { Cyclone } from "../games/Cyclone";
 import { BalloonInflate } from "../games/BalloonInflate";
 import { SimonSays } from "../games/SimonSays";
@@ -14,7 +13,7 @@ import { Scrabble } from "../games/Scrabble";
 import { ScreenPainting } from "../games/ScreenPainting";
 import { Perfection } from "../games/Perfection";
 import { StakeYourClaim } from "../games/StakeYourClaim";
-import { applyDoublePoints, applyDrinks, applyNoActionRound, scoreGameResult } from "./scoring";
+import { applyDoublePoints, applyNoActionRound, scoreGameResult } from "./scoring";
 import {
   BETTING_PAYOUT_EVENT,
   BETTING_ROUND_EVENT,
@@ -60,9 +59,11 @@ import {
 } from "../security/messageRateLimit";
 import { redactSensitiveForLog } from "../security/redactSensitive";
 
-const GAME_TYPES = ["2v2", "BR"];
-const CATEGORIES = ["Tapping Race", "Math Problem", "Hot Potato", "Lumber Cut", "Trivia", "Rock Paper Scissors", "Cyclone", "Balloon Inflate", "Simon Says", "Scrabble", "Screen Painting", "Perfection", "Stake Your Claim"];
-const EXCLUDED_TURBO_GAMES = ["Hot Potato", "Rock Paper Scissors", "Simon Says"];
+export const GAME_TYPES = ["2v2", "BR"] as const;
+export const CATEGORIES = ["Tapping Race", "Math Problem", "Hot Potato", "Lumber Cut", "Trivia", "Cyclone", "Balloon Inflate", "Simon Says", "Scrabble", "Screen Painting", "Perfection", "Stake Your Claim"];
+const EXCLUDED_TURBO_GAMES = ["Hot Potato", "Simon Says"];
+/** Mini-games that stay Battle Royale when the wheel or a client asks for 2v2. Screen Painting has no team scoring, so it falls back with the other race and elimination games. */
+export const NON_2V2_CATEGORIES = ["Hot Potato", "Simon Says", "Perfection", "Screen Painting"];
 
 /**
  * Dev-only host tools (`dev_start_wheel`, `dev_award_card`, `dev_force_betting`).
@@ -325,14 +326,8 @@ export class LobbyRoom extends Room {
       }
       const player = this.state.players.get(client.sessionId);
       if (player && this.isCurrentHost(player) && this.state.phase === "chart" && !this.matchOver) {
-        let selectedPlayers = Array.isArray(message?.selectedPlayers) ? message.selectedPlayers : [];
-        if (selectedPlayers.length === 0) {
-          const type = message?.type || "1v1";
-          const needed = type === "1v1" ? 2 : type === "2v2" ? 4 : connectedPlayerIds(this.state.players).length;
-          selectedPlayers = connectedPlayerIds(this.state.players).slice(0, needed);
-        }
-        // The dev menu is an override. The real wheel and a Wild Card still force
-        // Battle Royale on a betting round; only this call passes the override flag.
+        // Partial selectedPlayers from the dev menu are ignored. Every connected player plays.
+        const selectedPlayers = connectedPlayerIds(this.state.players);
         // A round queued by dev_force_betting is a real betting round, so FORCE
         // START goes to Battle Royale with everyone, the same as the wheel.
         const forcedBetting = this.forcedBettingRounds.has(this.displayedRoundNumber());
@@ -468,12 +463,9 @@ export class LobbyRoom extends Room {
           const category = message.category || CATEGORIES[0];
           const betting = this.roundWillBeBetting();
           // A betting round stays Battle Royale. The card can still pick the game.
-          const selectedPlayers = betting
-            ? connectedPlayerIds(this.state.players)
-            : (message.selectedPlayers || connectedPlayerIds(this.state.players).slice(0, 2));
-          const type = betting
-            ? "BR"
-            : (message.type || (selectedPlayers.length === 2 ? "1v1" : selectedPlayers.length === 4 ? "2v2" : "BR"));
+          // Partial selectedPlayers from older clients are ignored so everyone plays.
+          const selectedPlayers = connectedPlayerIds(this.state.players);
+          const type = betting ? "BR" : (message.type || "BR");
 
           // Reset ready status for all players
           this.clearReadyFlags();
@@ -906,8 +898,7 @@ export class LobbyRoom extends Room {
     this.stopPendingDiscardTimers();
     this.clearShieldHolds();
     this.messageRateLimiter.clear();
-    // A hang (RPS sudden death with no picks) never reaches a result. Dispose
-    // is an abort: give every stake back before the room goes away. A pot that
+    // Dispose is an abort: give every stake back before the room goes away. A pot that
     // already settled stays where it was paid. A create that failed before
     // setState has nothing to refund. This is the only onDispose.
     if (this.state) this.resetBettingAfterAbort();
@@ -1881,32 +1872,15 @@ export class LobbyRoom extends Room {
       return false;
     }
 
-    let gameType = GAME_TYPES[Math.floor(Math.random() * GAME_TYPES.length)];
-    const category = CATEGORIES[Math.floor(Math.random() * CATEGORIES.length)];
     const betting = this.roundWillBeBetting();
-
-    // Enforce Category Restrictions
-    if (category === "Rock Paper Scissors" || category === "Simon Says" || category === "Perfection") {
-      if (gameType === "2v2") gameType = "1v1";
-    } else if (category === "Hot Potato" && gameType === "2v2") {
-      gameType = "1v1"; // Fallback from 2v2 for Hot Potato
+    // 2v2 is a 50/50 draw only when exactly 4 players are connected. Every other
+    // roster size stays Battle Royale. Non-2v2 games fall back to BR.
+    let drawnType = "BR";
+    if (!betting && contestantIds.length === 4) {
+      drawnType = GAME_TYPES[Math.floor(Math.random() * GAME_TYPES.length)];
     }
-
-    // A betting round always plays Battle Royale, whoever the wheel drew.
-    if (betting) gameType = "BR";
-
-    let requiredPlayers = contestantIds.length;
-    if (gameType === "1v1") requiredPlayers = 2;
-    if (gameType === "2v2") requiredPlayers = 4;
-
-    // Not enough connected contestants for the drawn mode. Never start a 1-player BR.
-    if (requiredPlayers > contestantIds.length) {
-      if (!this.hasEnoughPlayersToStart(contestantIds)) {
-        return false;
-      }
-      gameType = "1v1";
-      requiredPlayers = 2;
-    }
+    const category = CATEGORIES[Math.floor(Math.random() * CATEGORIES.length)];
+    const gameType = this.resolveGameType(drawnType, category, contestantIds.length, betting);
 
     // Chart readiness must not carry into the post-wheel Ready to Play step.
     // A Wild Card or Respin lock stays until its own timer clears it.
@@ -1934,7 +1908,7 @@ export class LobbyRoom extends Room {
     }
 
     this.state.selectedPlayers.clear();
-    this.pickWheelContestants(contestantIds, requiredPlayers).forEach(id => this.state.selectedPlayers.push(id));
+    this.pickWheelContestants(contestantIds, contestantIds.length).forEach(id => this.state.selectedPlayers.push(id));
     this.lockBettingStakes();
     this.state.wheelLanded = true;
 
@@ -1948,8 +1922,8 @@ export class LobbyRoom extends Room {
   }
 
   /**
-   * Party wheels shuffle, then take the first `requiredPlayers`.
-   * Online rooms override this with fair-turn selection.
+   * Shuffle contestants, then take the first `requiredPlayers`.
+   * Everyone connected currently plays, so the shuffle randomizes 2v2 teams.
    */
   protected pickWheelContestants(contestantIds: string[], requiredPlayers: number): string[] {
     const ids = [...contestantIds];
@@ -1984,22 +1958,33 @@ export class LobbyRoom extends Room {
     this.clearShieldHolds();
   }
 
-  forceWheelPhase(type: string, category: string, selectedPlayerIds: string[], devOverride = false): boolean {
-    if (this.matchOver) return false;
-    // A betting round's wheel and Wild Card ignore a requested 1v1 or 2v2 and play everyone.
-    // The host dev menu passes devOverride so the requested type and roster are kept.
-    const betting = this.roundWillBeBetting() && !devOverride;
-    let contestantIds = connectedPlayerIds(
-      this.state.players,
-      betting ? undefined : selectedPlayerIds,
-    );
-    if (devOverride && contestantIds.length === 0) {
-      contestantIds = connectedPlayerIds(this.state.players);
+  /**
+   * Incoming "1v1" from older clients, the dev menu, or a Wild Card becomes BR.
+   * "2v2" stays only with exactly 4 connected players on a game that supports teams.
+   */
+  private resolveGameType(requested: unknown, category: string, connectedCount: number, betting: boolean): string {
+    if (betting) return "BR";
+    if (
+      requested === "2v2"
+      && connectedCount === 4
+      && !NON_2V2_CATEGORIES.includes(category)
+    ) {
+      return "2v2";
     }
+    return "BR";
+  }
+
+  forceWheelPhase(type: string, category: string, _selectedPlayerIds: string[], devOverride = false): boolean {
+    if (this.matchOver) return false;
+    // Partial rosters are ignored. Every connected player plays.
+    const betting = this.roundWillBeBetting();
+    const contestantIds = connectedPlayerIds(this.state.players);
     const minPlayers = devOverride ? 1 : this.minConnectedPlayers;
     if (contestantIds.length < minPlayers) {
       return false;
     }
+
+    const gameType = this.resolveGameType(type, category, contestantIds.length, betting);
 
     // A Wild Card or dev spin also opens a fresh Ready to Play step.
     // The card lock stays until its own timer clears it.
@@ -2007,7 +1992,7 @@ export class LobbyRoom extends Room {
     this.clearDrinkChains();
     this.clearShieldHolds();
     this.state.phase = "wheel";
-    this.state.currentGameType = betting ? "BR" : type;
+    this.state.currentGameType = gameType;
     this.state.currentCategory = category;
 
     // Refund any active Turbo cards if category is excluded
@@ -2027,7 +2012,10 @@ export class LobbyRoom extends Room {
     }
 
     this.state.selectedPlayers.clear();
-    contestantIds.forEach(id => this.state.selectedPlayers.push(id));
+    const roster = gameType === "2v2"
+      ? this.pickWheelContestants(contestantIds, contestantIds.length)
+      : contestantIds;
+    roster.forEach(id => this.state.selectedPlayers.push(id));
     this.lockBettingStakes();
     this.state.wheelLanded = true;
 
@@ -2082,10 +2070,6 @@ export class LobbyRoom extends Room {
       case "Trivia":
         this.activeGame = new Trivia();
         this.state.timer = playingTimerSecondsForCategory("Trivia");
-        break;
-      case "Rock Paper Scissors":
-        this.activeGame = new RockPaperScissors();
-        this.state.timer = playingTimerSecondsForCategory("Rock Paper Scissors");
         break;
       case "Cyclone":
         this.activeGame = new Cyclone();
@@ -2277,7 +2261,7 @@ export class LobbyRoom extends Room {
     // for no-action or an abort, and that path still returns each seat its
     // own stake.
     const shares = splitPot(placements, this.state.bettingPot);
-    this.applyBettingDrinks(placements, resolved);
+    this.applyBettingDrinks(placements);
 
     const payouts: BettingPayoutView[] = [];
     for (const share of shares) {
@@ -2303,14 +2287,9 @@ export class LobbyRoom extends Room {
 
   /**
    * Battle Royale drinks: everyone tied for the top placement is 1st and does
-   * not drink. Rock Paper Scissors keeps the game's own loser list. A full
-   * free-for-all RPS format is still an open product question.
+   * not drink.
    */
-  private applyBettingDrinks(placements: Placement[], resolved: GameResult): void {
-    if (this.state.currentCategory === "Rock Paper Scissors") {
-      applyDrinks(this.state, resolved);
-      return;
-    }
+  private applyBettingDrinks(placements: Placement[]): void {
     let top = Number.NEGATIVE_INFINITY;
     for (const placement of placements) {
       if (placement.standing > top) top = placement.standing;
