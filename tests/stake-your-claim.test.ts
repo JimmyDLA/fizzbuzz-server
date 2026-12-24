@@ -164,23 +164,35 @@ describe("Stake Your Claim layouts", () => {
     assert.ok(new Set(largestIds).size > 1);
   });
 
-  it("keeps every round inside a gap band that tightens from round 1 to round 4", () => {
-    for (let i = 1; i < ROUND_GAP_BANDS.length; i++) {
-      assert.ok(ROUND_GAP_BANDS[i].minGap < ROUND_GAP_BANDS[i - 1].minGap);
-      assert.ok(ROUND_GAP_BANDS[i].maxGap < ROUND_GAP_BANDS[i - 1].maxGap);
-    }
+  it("keeps every round inside a close gap band and generates valid 96-cell splits", () => {
+    assert.deepEqual(ROUND_GAP_BANDS, [
+      { round: 1, minGap: 2, maxGap: 3 },
+      { round: 2, minGap: 2, maxGap: 2 },
+      { round: 3, minGap: 1, maxGap: 2 },
+      { round: 4, minGap: 1, maxGap: 2 },
+    ]);
 
-    const widest: number[] = [];
+    const legalSplits: Record<number, readonly (readonly number[])[]> = {
+      1: [[20, 23, 25, 28], [21, 23, 25, 27]],
+      2: [[21, 23, 25, 27]],
+      3: [[21, 23, 25, 27], [22, 23, 25, 26]],
+      4: [[21, 23, 25, 27], [22, 23, 25, 26]],
+    };
+
     for (const band of ROUND_GAP_BANDS) {
+      const allowed = legalSplits[band.round].map((split) => split.join(","));
       const rng = mulberry32(400 + band.round);
       let previous: string | null = null;
-      let roundWidest = 0;
       for (let n = 0; n < 24; n++) {
         const layout = generateClaimLayout(rng, previous, band.round);
         assert.deepEqual(layoutProblems(layout, band.round), [], `round ${band.round} layout`);
         const sorted = layout.sizes.slice().sort((a, b) => a - b);
         assert.equal(new Set(sorted).size, SECTION_COUNT);
         assert.equal(sorted.reduce((sum, size) => sum + size, 0), CELL_COUNT);
+        assert.ok(
+          allowed.includes(sorted.join(",")),
+          `round ${band.round} split ${sorted.join(",")} is not a legal 96-cell split`,
+        );
         for (const size of sorted) assert.ok(size >= MIN_SECTION_SIZE);
         for (let id = 0; id < SECTION_COUNT; id++) {
           assert.equal(componentCount(layout.cells, id), 1);
@@ -191,20 +203,12 @@ describe("Stake Your Claim layouts", () => {
             gap >= band.minGap && gap <= band.maxGap,
             `round ${band.round} gap ${gap} outside ${band.minGap}-${band.maxGap}`,
           );
-          if (gap > roundWidest) roundWidest = gap;
         }
         const canon = canonicalLayout(layout.cells);
         assert.notEqual(canon, previous);
         previous = canon;
       }
-      widest.push(roundWidest);
     }
-
-    // Later rounds are a closer call: each sample's widest gap is under the previous round's.
-    // Round 4's ceiling equals round 3's floor, so that step can tie and cannot get wider.
-    assert.ok(widest[1] < widest[0]);
-    assert.ok(widest[2] < widest[1]);
-    assert.ok(widest[3] <= widest[2]);
   });
 
   it("does not repeat the same geometry back to back, even if ids are relabeled", () => {
@@ -518,6 +522,7 @@ describe("Stake Your Claim rounds", { concurrency: false }, () => {
       const introCells = read(state).cells as number[];
       const sizes = sortedSectionSizes(introCells);
       const band = ROUND_GAP_BANDS[round - 1];
+      assert.equal(sizes.reduce((sum, size) => sum + size, 0), CELL_COUNT, `live round ${round} split`);
       for (let i = 1; i < sizes.length; i++) {
         const gap = sizes[i] - sizes[i - 1];
         assert.ok(gap >= band.minGap && gap <= band.maxGap, `live round ${round} gap ${gap}`);

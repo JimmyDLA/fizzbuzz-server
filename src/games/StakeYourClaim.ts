@@ -12,8 +12,9 @@ import { scaleTestDelay } from "../online/onlineTiming";
  *
  * Grid: 8 columns × 12 rows (96 cells), row-major, row 0 at the top.
  * Minimum section size: 10. Consecutive sorted sizes sit in a per-round gap
- * band that tightens from round 1 to round 4, so the largest territory gets
- * harder to judge. Round 1 allows gaps of 8–10; round 4 allows 2–4.
+ * band that stays close from round 1 through round 4, so the largest
+ * territory is hard to judge from the opening round. Round 1 allows gaps of
+ * 2–3; round 2 uses a gap of 2; rounds 3 and 4 allow 1–2.
  *
  * Section ids are shuffled. Cell counts, ranks, and points stay server-side
  * until reveal. Picking ends early when every active player has locked a
@@ -39,18 +40,20 @@ export const MIN_SECTION_SIZE = 10;
 
 /**
  * Inclusive gap between consecutive section sizes once they are sorted.
- * Both ends drop every round, so a later round is a closer call than an earlier one.
- * The examples are one legal split, not the only one. Every split still sums to 96.
- * Round 1: 8–10, e.g. 12, 20, 28, 36.
- * Round 2: 6–7, e.g. 15, 21, 27, 33.
- * Round 3: 4–5, e.g. 18, 22, 26, 30.
- * Round 4: 2–4, e.g. 20, 22, 25, 29.
+ * Round 1 already uses a close band so the opening round is a close call.
+ * Later rounds stay close. The listed splits are every legal 96-cell split
+ * for that band. A gap of exactly 1 on every step is impossible: no four
+ * consecutive integers sum to 96.
+ * Round 1: 2–3, splits [21, 23, 25, 27] and [20, 23, 25, 28].
+ * Round 2: 2–2, split [21, 23, 25, 27].
+ * Round 3: 1–2, splits [22, 23, 25, 26] and [21, 23, 25, 27].
+ * Round 4: 1–2, splits [22, 23, 25, 26] and [21, 23, 25, 27].
  */
 export const ROUND_GAP_BANDS: readonly { readonly round: number; readonly minGap: number; readonly maxGap: number }[] = [
-  { round: 1, minGap: 8, maxGap: 10 },
-  { round: 2, minGap: 6, maxGap: 7 },
-  { round: 3, minGap: 4, maxGap: 5 },
-  { round: 4, minGap: 2, maxGap: 4 },
+  { round: 1, minGap: 2, maxGap: 3 },
+  { round: 2, minGap: 2, maxGap: 2 },
+  { round: 3, minGap: 1, maxGap: 2 },
+  { round: 4, minGap: 1, maxGap: 2 },
 ];
 
 export interface GapBand {
