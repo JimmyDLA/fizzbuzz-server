@@ -60,7 +60,7 @@ import {
 } from "../security/messageRateLimit";
 import { redactSensitiveForLog } from "../security/redactSensitive";
 
-const GAME_TYPES = ["1v1", "2v2", "BR"];
+const GAME_TYPES = ["2v2", "BR"];
 const CATEGORIES = ["Tapping Race", "Math Problem", "Hot Potato", "Lumber Cut", "Trivia", "Rock Paper Scissors", "Cyclone", "Balloon Inflate", "Simon Says", "Scrabble", "Screen Painting", "Perfection", "Stake Your Claim"];
 const EXCLUDED_TURBO_GAMES = ["Hot Potato", "Rock Paper Scissors", "Simon Says"];
 
