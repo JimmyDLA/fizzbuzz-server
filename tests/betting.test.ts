@@ -1420,26 +1420,32 @@ describe("no-action betting refunds", () => {
     room.activeGame = game;
     room.applyActiveGameResult();
 
-    // Pot 5. Top-Heavy weights 75 for 1st and 12.5 for each tied 2nd. Cal wagered 0 and still shares 2nd.
-    assert.equal(room.state.players.get("ada")?.betPayout, 4);
-    assert.equal(room.state.players.get("bea")?.betPayout, 1);
-    assert.equal(room.state.players.get("cal")?.betPayout, 0);
-    assert.equal(room.state.players.get("ada")?.score, 4);
-    assert.equal(room.state.players.get("bea")?.score, 1);
-    assert.equal(room.state.players.get("cal")?.score, 0);
-    assert.equal(room.state.players.get("cal")?.betWager, 0);
-    assert.equal(room.state.players.get("cal")?.betNet, 0);
-    assert.equal(room.state.players.get("ada")?.betRank, 1);
-    assert.equal(room.state.players.get("bea")?.betRank, 2);
-    assert.equal(room.state.players.get("cal")?.betRank, 2);
+    // Pot 5. Top-Heavy weights 75 for 1st and 12.5 for each tied 2nd.
+    // Floors are 3, 0, 0. Ada takes the first leftover. The two tied 2nds
+    // have the same remainder, so the earlier locked seat takes the last coin.
+    // The wheel shuffle can put Bea or Cal first; Cal wagered 0 and still ranks.
+    const adaPlayer = room.state.players.get("ada")!;
+    const beaPlayer = room.state.players.get("bea")!;
+    const calPlayer = room.state.players.get("cal")!;
+    const lockOrder = room.state.selectedPlayers.toArray();
+    const earlierTied = lockOrder.indexOf("bea") < lockOrder.indexOf("cal") ? beaPlayer : calPlayer;
+    const laterTied = earlierTied === beaPlayer ? calPlayer : beaPlayer;
+    const startingScore = (player: typeof beaPlayer) => (player.id === "bea" ? 2 : 0);
+
+    assert.equal(adaPlayer.betPayout, 4);
+    assert.equal(earlierTied.betPayout, 1);
+    assert.equal(laterTied.betPayout, 0);
+    assert.equal(adaPlayer.score, 3 - adaPlayer.betWager + adaPlayer.betPayout);
+    assert.equal(earlierTied.score, startingScore(earlierTied) - earlierTied.betWager + earlierTied.betPayout);
+    assert.equal(laterTied.score, startingScore(laterTied) - laterTied.betWager + laterTied.betPayout);
+    assert.equal(calPlayer.betWager, 0);
+    assert.equal(calPlayer.betNet, calPlayer.betPayout);
+    assert.equal(adaPlayer.betRank, 1);
+    assert.equal(beaPlayer.betRank, 2);
+    assert.equal(calPlayer.betRank, 2);
     assert.equal(room.state.bettingPot, 5);
     assert.equal(room.state.bettingRefunded, false);
-    assert.equal(
-      (room.state.players.get("ada")?.betPayout ?? 0)
-        + (room.state.players.get("bea")?.betPayout ?? 0)
-        + (room.state.players.get("cal")?.betPayout ?? 0),
-      5,
-    );
+    assert.equal(adaPlayer.betPayout + beaPlayer.betPayout + calPlayer.betPayout, 5);
     assert.ok(bea.sessionId && cal.sessionId);
   });
 
