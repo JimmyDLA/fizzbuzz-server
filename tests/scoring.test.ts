@@ -32,7 +32,7 @@ import {
  * - A score of 0 is not a win. Nobody acting means everyone drinks and nobody gets +3.
  * - Hot Potato Battle Royale: everyone except the holder gets +3.
  * - Screen Painting timeout: the earliest selected player at the top coverage wins alone in BR.
- * - 2v2 results are team-only payloads; both teammates share the win.
+ * - 2v2 results are team payloads with per-member scores; both teammates share the win.
  */
 
 const score = (points: number, drinks = 0) => ({ score: points, drinks });
@@ -146,7 +146,10 @@ describe("Tapping Race", () => {
           {
             teamIndex: 0,
             teamLabel: "TEAM 1",
-            members: [{ playerId: "a", playerName: "Ada" }, { playerId: "b", playerName: "Bea" }],
+            members: [
+              { playerId: "a", playerName: "Ada", scoreValue: 5, scoreLabel: "5 Taps" },
+              { playerId: "b", playerName: "Bea", scoreValue: 1, scoreLabel: "1 Taps" },
+            ],
             teamScore: 6,
             teamScoreLabel: "6 Team Taps",
             isWinner: true,
@@ -154,7 +157,10 @@ describe("Tapping Race", () => {
           {
             teamIndex: 1,
             teamLabel: "TEAM 2",
-            members: [{ playerId: "c", playerName: "Cal" }, { playerId: "d", playerName: "Dee" }],
+            members: [
+              { playerId: "c", playerName: "Cal", scoreValue: 3, scoreLabel: "3 Taps" },
+              { playerId: "d", playerName: "Dee", scoreValue: 2, scoreLabel: "2 Taps" },
+            ],
             teamScore: 5,
             teamScoreLabel: "5 Team Taps",
             isWinner: false,
@@ -641,7 +647,10 @@ describe("Lumber Cut", () => {
                 {
                   teamIndex: 0,
                   teamLabel: "TEAM 1",
-                  members: [{ playerId: "a", playerName: "Ada" }, { playerId: "b", playerName: "Bea" }],
+                  members: [
+                    { playerId: "a", playerName: "Ada", scoreValue: 0, scoreLabel: "0 Logs" },
+                    { playerId: "b", playerName: "Bea", scoreValue: 0, scoreLabel: "0 Logs" },
+                  ],
                   teamScore: 0,
                   teamScoreLabel: "0% Cut",
                   isWinner: false,
@@ -649,7 +658,10 @@ describe("Lumber Cut", () => {
                 {
                   teamIndex: 1,
                   teamLabel: "TEAM 2",
-                  members: [{ playerId: "c", playerName: "Cal" }, { playerId: "d", playerName: "Dee" }],
+                  members: [
+                    { playerId: "c", playerName: "Cal", scoreValue: 0, scoreLabel: "0 Logs" },
+                    { playerId: "d", playerName: "Dee", scoreValue: 0, scoreLabel: "0 Logs" },
+                  ],
                   teamScore: 0,
                   teamScoreLabel: "0% Cut",
                   isWinner: false,
@@ -1175,7 +1187,10 @@ describe("Balloon Inflate", () => {
           {
             teamIndex: 1,
             teamLabel: "TEAM 2",
-            members: [{ playerId: "c", playerName: "Cal" }, { playerId: "d", playerName: "Dee" }],
+            members: [
+              { playerId: "c", playerName: "Cal", scoreValue: 100, scoreLabel: "POPPED" },
+              { playerId: "d", playerName: "Dee", scoreValue: 100, scoreLabel: "POPPED" },
+            ],
             teamScore: 200,
             teamScoreLabel: "POPPED",
             isWinner: true,
@@ -1183,7 +1198,10 @@ describe("Balloon Inflate", () => {
           {
             teamIndex: 0,
             teamLabel: "TEAM 1",
-            members: [{ playerId: "a", playerName: "Ada" }, { playerId: "b", playerName: "Bea" }],
+            members: [
+              { playerId: "a", playerName: "Ada", scoreValue: 0, scoreLabel: "0%" },
+              { playerId: "b", playerName: "Bea", scoreValue: 0, scoreLabel: "0%" },
+            ],
             teamScore: 0,
             teamScoreLabel: "0%",
             isWinner: false,
@@ -1392,7 +1410,10 @@ describe("Scrabble", () => {
           {
             teamIndex: 0,
             teamLabel: "TEAM 1",
-            members: [{ playerId: "a", playerName: "Ada" }, { playerId: "b", playerName: "Bea" }],
+            members: [
+              { playerId: "a", playerName: "Ada", scoreValue: 4, scoreLabel: "4 pts" },
+              { playerId: "b", playerName: "Bea", scoreValue: 1, scoreLabel: "1 pts" },
+            ],
             teamScore: 5,
             teamScoreLabel: "5 Team Points",
             isWinner: true,
@@ -1400,7 +1421,10 @@ describe("Scrabble", () => {
           {
             teamIndex: 1,
             teamLabel: "TEAM 2",
-            members: [{ playerId: "c", playerName: "Cal" }, { playerId: "d", playerName: "Dee" }],
+            members: [
+              { playerId: "c", playerName: "Cal", scoreValue: 3, scoreLabel: "3 pts" },
+              { playerId: "d", playerName: "Dee", scoreValue: 2, scoreLabel: "2 pts" },
+            ],
             teamScore: 5,
             teamScoreLabel: "5 Team Points",
             isWinner: true,

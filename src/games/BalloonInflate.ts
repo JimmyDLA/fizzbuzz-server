@@ -9,6 +9,7 @@ import {
   connectedSelectedIds,
   decideHigherTeamScore,
   is2v2Round,
+  memberScoresOf,
   team1Ids,
   team2Ids,
   teammateOf,
@@ -205,6 +206,11 @@ export class BalloonInflate implements IMiniGame {
         team1ScoreLabel: team1Both ? "POPPED" : `${t1Score}%`,
         team2ScoreLabel: team2Both ? "POPPED" : `${t2Score}%`,
         winners: state.lastWinners.toArray(),
+        memberScores: memberScoresOf(ids, (id) => {
+          const scoreValue = getSize(id);
+          const popped = this.poppedIds.has(id) || scoreValue >= TARGET_SIZE;
+          return { scoreValue, scoreLabel: popped ? "POPPED" : `${scoreValue}%` };
+        }),
       });
     } else if (this.winnerId) {
       // Early burst win

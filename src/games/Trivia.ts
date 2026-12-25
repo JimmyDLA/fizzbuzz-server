@@ -5,6 +5,7 @@ import {
   connectedSelectedIds,
   decideHigherTeamScore,
   is2v2Round,
+  memberScoresOf,
   write2v2Result,
   writeRoundOutcome,
 } from "./team2v2";
@@ -364,6 +365,11 @@ export class Trivia implements IMiniGame {
         team1ScoreLabel: `${t1Score} Team Points`,
         team2ScoreLabel: `${t2Score} Team Points`,
         winners,
+        memberScores: memberScoresOf(ids, (id) => {
+          const scoreValue = scoreOf(id);
+          const total = this.currentBatch.length || 5;
+          return { scoreValue, scoreLabel: `${scoreValue}/${total}` };
+        }),
       });
     } else {
       const timeline = ids.map(id => {

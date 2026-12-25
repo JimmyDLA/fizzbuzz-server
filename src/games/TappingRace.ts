@@ -6,6 +6,7 @@ import {
   connectedSelectedIds,
   decideHigherTeamScore,
   is2v2Round,
+  memberScoresOf,
   write2v2Result,
   writeRoundOutcome,
 } from "./team2v2";
@@ -91,6 +92,10 @@ export class TappingRace implements IMiniGame {
         team1ScoreLabel: `${t1Score} Team Taps`,
         team2ScoreLabel: `${t2Score} Team Taps`,
         winners,
+        memberScores: memberScoresOf(ids, (id) => {
+          const scoreValue = scoreOf(id);
+          return { scoreValue, scoreLabel: `${scoreValue} Taps` };
+        }),
       });
     } else {
       const leaderboard = ids.map(id => {

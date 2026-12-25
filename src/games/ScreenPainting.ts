@@ -12,6 +12,7 @@ import {
   connectedSelectedIds,
   decideHigherTeamScore,
   is2v2Round,
+  memberScoresOf,
   team1Ids,
   team2Ids,
   teammateOf,
@@ -147,6 +148,10 @@ export class ScreenPainting implements IMiniGame {
         team1ScoreLabel: `${t1Score}% Painted`,
         team2ScoreLabel: `${t2Score}% Painted`,
         winners: state.lastWinners.toArray(),
+        memberScores: memberScoresOf(ids, (id) => {
+          const scoreValue = coverageOf(id);
+          return { scoreValue, scoreLabel: `${scoreValue}%` };
+        }),
       });
     } else if (this.winnerId) {
       state.lastWinners.push(this.winnerId);
