@@ -6,6 +6,7 @@ import {
   connectedSelectedIds,
   decideHigherTeamScore,
   is2v2Round,
+  memberScoresOf,
   write2v2Result,
   writeRoundOutcome,
 } from "./team2v2";
@@ -608,6 +609,10 @@ export class StakeYourClaim implements IMiniGame {
         team1ScoreLabel: `${team1} Team Points`,
         team2ScoreLabel: `${team2} Team Points`,
         winners,
+        memberScores: memberScoresOf(ids, (id) => {
+          const scoreValue = scoreOf(id);
+          return { scoreValue, scoreLabel: `${scoreValue} pts` };
+        }),
       });
     } else {
       const leaderboard = ids.map((id) => {

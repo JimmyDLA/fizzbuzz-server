@@ -5,6 +5,7 @@ import {
   connectedSelectedIds,
   decideHigherTeamScore,
   is2v2Round,
+  memberScoresOf,
   write2v2Result,
   writeRoundOutcome,
 } from "./team2v2";
@@ -385,6 +386,10 @@ export class MathProblem implements IMiniGame {
         team1ScoreLabel: `${t1Score} Team Points`,
         team2ScoreLabel: `${t2Score} Team Points`,
         winners,
+        memberScores: memberScoresOf(ids, (id) => {
+          const scoreValue = scoreOf(id);
+          return { scoreValue, scoreLabel: `${scoreValue}/${this.maxQuestions}` };
+        }),
       });
     } else {
       const timeline = ids.map(id => {

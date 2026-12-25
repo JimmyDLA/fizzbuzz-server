@@ -9,9 +9,16 @@ export const TEAM_2_LABEL = "TEAM 2" as const;
 export type TeamIndex = typeof TEAM_1_INDEX | typeof TEAM_2_INDEX;
 export type TeamLabel = typeof TEAM_1_LABEL | typeof TEAM_2_LABEL;
 
+export interface Team2v2MemberScore {
+  scoreValue: number;
+  scoreLabel: string;
+}
+
 export interface Team2v2Member {
   playerId: string;
   playerName: string;
+  scoreValue: number;
+  scoreLabel: string;
 }
 
 export interface Team2v2Row {
@@ -77,11 +84,27 @@ export function teamLabelOf(teamIndex: TeamIndex): TeamLabel {
   return teamIndex === TEAM_1_INDEX ? TEAM_1_LABEL : TEAM_2_LABEL;
 }
 
-export function membersOf(state: LobbyState, pair: readonly [string, string]): Team2v2Member[] {
-  return pair.map((playerId) => ({
-    playerId,
-    playerName: state.players.get(playerId)?.name || "Unknown",
-  }));
+export function memberScoresOf(
+  ids: readonly string[],
+  scoreOf: (playerId: string) => Team2v2MemberScore,
+): Record<string, Team2v2MemberScore> {
+  return Object.fromEntries(ids.map((id) => [id, scoreOf(id)]));
+}
+
+export function membersOf(
+  state: LobbyState,
+  pair: readonly [string, string],
+  memberScores: Readonly<Record<string, Team2v2MemberScore>>,
+): Team2v2Member[] {
+  return pair.map((playerId) => {
+    const score = memberScores[playerId];
+    return {
+      playerId,
+      playerName: state.players.get(playerId)?.name || "Unknown",
+      scoreValue: score?.scoreValue ?? 0,
+      scoreLabel: score?.scoreLabel ?? "0",
+    };
+  });
 }
 
 /**
@@ -143,13 +166,15 @@ export interface Build2v2ResultOptions {
   team1ScoreLabel: string;
   team2ScoreLabel: string;
   winners: readonly string[];
+  /** Per-player score shown on each 2v2 team card. */
+  memberScores: Readonly<Record<string, Team2v2MemberScore>>;
   /** Cyclone: lower teamScore is better, so losers sort ascending after winners. */
   lowerIsBetter?: boolean;
 }
 
 /**
  * Unified 2v2 results payload. Winning team(s) come first, then teamScore.
- * Individual scores are omitted.
+ * Each member carries that player's individual scoreValue and scoreLabel.
  */
 export function build2v2Result(options: Build2v2ResultOptions): Team2v2Result {
   const {
@@ -162,6 +187,7 @@ export function build2v2Result(options: Build2v2ResultOptions): Team2v2Result {
     team1ScoreLabel,
     team2ScoreLabel,
     winners,
+    memberScores,
     lowerIsBetter = false,
   } = options;
   const winnerSet = new Set(winners);
@@ -169,7 +195,7 @@ export function build2v2Result(options: Build2v2ResultOptions): Team2v2Result {
     {
       teamIndex: TEAM_1_INDEX,
       teamLabel: TEAM_1_LABEL,
-      members: membersOf(state, team1Ids(ids)),
+      members: membersOf(state, team1Ids(ids), memberScores),
       teamScore: team1Score,
       teamScoreLabel: team1ScoreLabel,
       isWinner: winnerSet.has(ids[0]) || winnerSet.has(ids[1]),
@@ -177,7 +203,7 @@ export function build2v2Result(options: Build2v2ResultOptions): Team2v2Result {
     {
       teamIndex: TEAM_2_INDEX,
       teamLabel: TEAM_2_LABEL,
-      members: membersOf(state, team2Ids(ids)),
+      members: membersOf(state, team2Ids(ids), memberScores),
       teamScore: team2Score,
       teamScoreLabel: team2ScoreLabel,
       isWinner: winnerSet.has(ids[2]) || winnerSet.has(ids[3]),

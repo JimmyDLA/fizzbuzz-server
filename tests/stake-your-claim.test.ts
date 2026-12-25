@@ -506,7 +506,10 @@ describe("Stake Your Claim rounds", { concurrency: false }, () => {
           {
             teamIndex: 0,
             teamLabel: "TEAM 1",
-            members: [{ playerId: "a", playerName: "Ada" }, { playerId: "b", playerName: "Bea" }],
+            members: [
+              { playerId: "a", playerName: "Ada", scoreValue: 5, scoreLabel: "5 pts" },
+              { playerId: "b", playerName: "Bea", scoreValue: 3, scoreLabel: "3 pts" },
+            ],
             teamScore: 8,
             teamScoreLabel: "8 Team Points",
             isWinner: true,
@@ -514,7 +517,10 @@ describe("Stake Your Claim rounds", { concurrency: false }, () => {
           {
             teamIndex: 1,
             teamLabel: "TEAM 2",
-            members: [{ playerId: "c", playerName: "Cal" }, { playerId: "d", playerName: "Dee" }],
+            members: [
+              { playerId: "c", playerName: "Cal", scoreValue: 1, scoreLabel: "1 pts" },
+              { playerId: "d", playerName: "Dee", scoreValue: 1, scoreLabel: "1 pts" },
+            ],
             teamScore: 2,
             teamScoreLabel: "2 Team Points",
             isWinner: false,

@@ -5,6 +5,7 @@ import { TapRateLimiter } from "../security/tapRate";
 import {
   connectedSelectedIds,
   is2v2Round,
+  memberScoresOf,
   write2v2Result,
 } from "./team2v2";
 
@@ -160,10 +161,12 @@ export class LumberCut implements IMiniGame {
     });
 
     const target = gameData.targetPairs || 20;
-    const percentOf = (id: string) => {
+    const pairsOf = (id: string) => {
       const team = gameData.teams?.find((t: any) => t.members.includes(id));
-      const pairs = team ? team.pairs : 0;
-      return Math.min(100, Math.round((pairs / target) * 100));
+      return team && typeof team.pairs === "number" ? team.pairs : 0;
+    };
+    const percentOf = (id: string) => {
+      return Math.min(100, Math.round((pairsOf(id) / target) * 100));
     };
 
     if (is2v2Round(state, ids)) {
@@ -179,6 +182,10 @@ export class LumberCut implements IMiniGame {
         team1ScoreLabel: `${t1Score}% Cut`,
         team2ScoreLabel: `${t2Score}% Cut`,
         winners: state.lastWinners.toArray(),
+        memberScores: memberScoresOf(ids, (id) => {
+          const scoreValue = pairsOf(id);
+          return { scoreValue, scoreLabel: `${scoreValue} Logs` };
+        }),
       });
     } else {
       const leaderboard = ids.map(id => {

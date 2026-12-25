@@ -8,6 +8,7 @@ import {
   connectedSelectedIds,
   decideHigherTeamScore,
   is2v2Round,
+  memberScoresOf,
   team1Ids,
   team2Ids,
   teammateOf,
@@ -171,6 +172,10 @@ export class Perfection implements IMiniGame {
         team1ScoreLabel: `${t1Score} Matched`,
         team2ScoreLabel: `${t2Score} Matched`,
         winners,
+        memberScores: memberScoresOf(ids, (id) => {
+          const scoreValue = scoreOf(id);
+          return { scoreValue, scoreLabel: `${scoreValue} Matched` };
+        }),
       });
     } else {
       if (this.winnerId) {

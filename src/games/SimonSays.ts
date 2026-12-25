@@ -8,6 +8,7 @@ import {
   connectedSelectedIds,
   decideHigherTeamScore,
   is2v2Round,
+  memberScoresOf,
   write2v2Result,
   writeRoundOutcome,
 } from "./team2v2";
@@ -314,6 +315,10 @@ export class SimonSays implements IMiniGame {
         team1ScoreLabel: `Survived ${t1Score} Rounds`,
         team2ScoreLabel: `Survived ${t2Score} Rounds`,
         winners,
+        memberScores: memberScoresOf(ids, (id) => {
+          const scoreValue = scoreOf(id);
+          return { scoreValue, scoreLabel: `${scoreValue} Rounds` };
+        }),
       });
     } else {
       winners = gameData.winners || [];

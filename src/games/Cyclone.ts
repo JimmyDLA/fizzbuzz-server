@@ -6,6 +6,7 @@ import {
   connectedSelectedIds,
   decideLowerTeamScore,
   is2v2Round,
+  memberScoresOf,
   write2v2Result,
   writeRoundOutcome,
 } from "./team2v2";
@@ -145,6 +146,11 @@ export class Cyclone implements IMiniGame {
         team1ScoreLabel: labelFor(t1Score),
         team2ScoreLabel: labelFor(t2Score),
         winners: state.lastWinners.toArray(),
+        memberScores: memberScoresOf(ids, (id) => {
+          const distance = getDist(id);
+          const scoreLabel = distance === 999 ? "Timeout" : distance === 0 ? "BULLSEYE!" : `Missed by ${distance}`;
+          return { scoreValue: -distance, scoreLabel };
+        }),
         lowerIsBetter: true,
       });
     } else {
