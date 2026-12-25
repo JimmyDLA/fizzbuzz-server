@@ -2,6 +2,13 @@ import { Client } from "@colyseus/core";
 import { GameResult, IMiniGame } from "./IMiniGame";
 import { LobbyState } from "../rooms/schema/LobbyState";
 import { isFiniteInt, isFiniteNumber } from "../security/numbers";
+import {
+  connectedSelectedIds,
+  decideLowerTeamScore,
+  is2v2Round,
+  write2v2Result,
+  writeRoundOutcome,
+} from "./team2v2";
 
 const NUM_LIGHTS = 50;
 const TARGET_INDEX = 0;
@@ -62,13 +69,11 @@ export class Cyclone implements IMiniGame {
     state.lastLosers.clear();
     let tiedIds: string[] = [];
 
-    const connectedSelectedIds = state.selectedPlayers
-      .toArray()
-      .filter(id => state.players.has(id) && state.players.get(id)?.isConnected);
+    const ids = connectedSelectedIds(state);
 
     const distances: { id: string, distance: number, index: number }[] = [];
 
-    connectedSelectedIds.forEach(id => {
+    ids.forEach(id => {
       if (this.stoppedPlayers.has(id)) {
         const stoppedIdx = this.stoppedPlayers.get(id)!;
         // Circular distance formula
@@ -83,8 +88,7 @@ export class Cyclone implements IMiniGame {
 
     distances.sort((a, b) => a.distance - b.distance);
 
-    const is2v2 = state.currentGameType === "2v2" && connectedSelectedIds.length === 4;
-    const ids = connectedSelectedIds;
+    const is2v2 = is2v2Round(state, ids);
 
     const getDist = (id: string) => distances.find(d => d.id === id)?.distance ?? 999;
     const t1Score = is2v2 ? getDist(ids[0]) + getDist(ids[1]) : 0;
@@ -92,27 +96,9 @@ export class Cyclone implements IMiniGame {
 
     if (distances.length > 0) {
       if (is2v2) {
-        let winners: string[] = [];
-        let losers: string[] = [];
-        
-        if (t1Score < 1998 || t2Score < 1998) {
-          if (t1Score <= t2Score) winners.push(ids[0], ids[1]);
-          else losers.push(ids[0], ids[1]);
-          
-          if (t2Score <= t1Score) winners.push(ids[2], ids[3]);
-          else losers.push(ids[2], ids[3]);
-          if (t1Score === t2Score) tiedIds = [...winners];
-        } else {
-          losers.push(...ids);
-        }
-
-        winners.forEach(id => {
-          state.lastWinners.push(id);
-        });
-
-        losers.forEach(id => {
-          state.lastLosers.push(id);
-        });
+        const decided = decideLowerTeamScore(ids, t1Score, t2Score, 1998);
+        tiedIds = decided.tiedIds;
+        writeRoundOutcome(state, ids, decided.winners);
       } else {
         const bestDist = distances[0].distance;
         const winners = bestDist === 999 ? [] : distances.filter(d => d.distance === bestDist);
@@ -130,7 +116,7 @@ export class Cyclone implements IMiniGame {
     }
 
     // Attach results locally so the UI can draw exactly who won and how close everyone was
-    connectedSelectedIds.forEach(id => {
+    ids.forEach(id => {
       const p = state.players.get(id);
       if (p) {
         let prev = {};
@@ -143,40 +129,43 @@ export class Cyclone implements IMiniGame {
       }
     });
 
-    const leaderboard = distances.map(d => {
-      const p = state.players.get(d.id);
-      let scoreLabel = d.distance === 999 ? "Timeout" : d.distance === 0 ? "BULLSEYE!" : `Missed by ${d.distance}`;
-      let scoreValue = d.distance;
-
-      if (is2v2) {
-        const isTeam1 = d.id === ids[0] || d.id === ids[1];
-        const teamScore = isTeam1 ? t1Score : t2Score;
-        scoreValue = teamScore;
-        const indLabel = d.distance === 999 ? "Timeout" : d.distance === 0 ? "BULLSEYE!" : `Missed by ${d.distance}`;
-        
-        if (teamScore >= 1998) {
-          scoreLabel = `Team Timeout (${indLabel} ind.)`;
-        } else if (teamScore === 0) {
-          scoreLabel = `TEAM BULLSEYE! (${indLabel} ind.)`;
-        } else {
-          scoreLabel = `Missed by ${teamScore} total (${indLabel} ind.)`;
-        }
-      }
-
-      return {
-        playerId: d.id,
-        playerName: p?.name || "Unknown",
-        scoreValue: -scoreValue, // Lower distance is better, so negate it for sorting
-        scoreLabel,
-        isWinner: state.lastWinners.includes(d.id)
+    if (is2v2) {
+      const labelFor = (teamScore: number) => {
+        if (teamScore >= 1998) return "Team Timeout";
+        if (teamScore === 0) return "TEAM BULLSEYE!";
+        return `Missed by ${teamScore} total`;
       };
-    }).sort((a, b) => b.scoreValue - a.scoreValue);
+      write2v2Result(state, {
+        type: "leaderboard",
+        title: "Cyclone Precision",
+        state,
+        ids,
+        team1Score: t1Score,
+        team2Score: t2Score,
+        team1ScoreLabel: labelFor(t1Score),
+        team2ScoreLabel: labelFor(t2Score),
+        winners: state.lastWinners.toArray(),
+        lowerIsBetter: true,
+      });
+    } else {
+      const leaderboard = distances.map(d => {
+        const p = state.players.get(d.id);
+        const scoreLabel = d.distance === 999 ? "Timeout" : d.distance === 0 ? "BULLSEYE!" : `Missed by ${d.distance}`;
+        return {
+          playerId: d.id,
+          playerName: p?.name || "Unknown",
+          scoreValue: -d.distance, // Lower distance is better, so negate it for sorting
+          scoreLabel,
+          isWinner: state.lastWinners.includes(d.id)
+        };
+      }).sort((a, b) => b.scoreValue - a.scoreValue);
 
-    state.lastGameResult = JSON.stringify({
-      type: "leaderboard",
-      title: "Cyclone Precision",
-      leaderboard
-    });
+      state.lastGameResult = JSON.stringify({
+        type: "leaderboard",
+        title: "Cyclone Precision",
+        leaderboard
+      });
+    }
 
     const actionScores: Record<string, number> = {};
     distances.forEach(d => {

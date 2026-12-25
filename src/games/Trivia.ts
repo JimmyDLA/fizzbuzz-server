@@ -1,6 +1,13 @@
 import { Client } from "@colyseus/core";
 import { GameResult, IMiniGame } from "./IMiniGame";
 import { LobbyState } from "../rooms/schema/LobbyState";
+import {
+  connectedSelectedIds,
+  decideHigherTeamScore,
+  is2v2Round,
+  write2v2Result,
+  writeRoundOutcome,
+} from "./team2v2";
 
 export class Trivia implements IMiniGame {
   private static questionPool: any[] = [];
@@ -294,9 +301,7 @@ export class Trivia implements IMiniGame {
   onEnd(state: LobbyState): GameResult {
     let winners: string[] = [];
     let tiedIds: string[] = [];
-    const ids = state.selectedPlayers
-      .toArray()
-      .filter(id => state.players.has(id) && state.players.get(id)?.isConnected);
+    const ids = connectedSelectedIds(state);
 
     // Answers only. A Turbo +1 by itself is not acting.
     const answered: Record<string, number> = {};
@@ -319,13 +324,15 @@ export class Trivia implements IMiniGame {
       });
     }
 
-    if (state.currentGameType === "2v2" && ids.length === 4) {
-      const t1Score = (state.players.get(ids[0])?.gameScore || 0) + (state.players.get(ids[1])?.gameScore || 0);
-      const t2Score = (state.players.get(ids[2])?.gameScore || 0) + (state.players.get(ids[3])?.gameScore || 0);
+    const scoreOf = (id: string) => state.players.get(id)?.gameScore || 0;
+    const is2v2 = is2v2Round(state, ids);
+    const t1Score = is2v2 ? scoreOf(ids[0]) + scoreOf(ids[1]) : 0;
+    const t2Score = is2v2 ? scoreOf(ids[2]) + scoreOf(ids[3]) : 0;
 
-      if (t1Score >= t2Score && t1Score > 0) winners.push(ids[0], ids[1]);
-      if (t2Score >= t1Score && t2Score > 0) winners.push(ids[2], ids[3]);
-      if (t1Score === t2Score && t1Score > 0) tiedIds = [...winners];
+    if (is2v2) {
+      const decided = decideHigherTeamScore(ids, t1Score, t2Score);
+      winners = decided.winners;
+      tiedIds = decided.tiedIds;
     } else {
       let maxScore = -1;
       ids.forEach(id => {
@@ -344,56 +351,44 @@ export class Trivia implements IMiniGame {
       if (winners.length > 1) tiedIds = [...winners];
     }
 
-    state.lastWinners.clear();
-    state.lastLosers.clear();
+    writeRoundOutcome(state, ids, winners);
 
-    ids.forEach(id => {
-      const p = state.players.get(id);
-      if (p) {
-        if (winners.length > 0 && winners.includes(id)) {
-          state.lastWinners.push(id);
-        } else {
-          state.lastLosers.push(id);
-        }
-      }
-    });
+    if (is2v2) {
+      write2v2Result(state, {
+        type: "timeline",
+        title: "Trivia Breakdown",
+        state,
+        ids,
+        team1Score: t1Score,
+        team2Score: t2Score,
+        team1ScoreLabel: `${t1Score} Team Points`,
+        team2ScoreLabel: `${t2Score} Team Points`,
+        winners,
+      });
+    } else {
+      const timeline = ids.map(id => {
+        const p = state.players.get(id);
+        const history = this.playerHistory.get(id) || [];
+        const scoreValue = p?.gameScore || 0;
+        return {
+          playerId: id,
+          playerName: p?.name || "Unknown",
+          scoreValue,
+          scoreLabel: `${scoreValue} Points`,
+          isWinner: winners.includes(id),
+          events: history.map((success, idx) => ({
+            label: `Q${idx + 1}`,
+            success
+          }))
+        };
+      }).sort((a, b) => b.scoreValue - a.scoreValue);
 
-    const is2v2 = state.currentGameType === "2v2" && ids.length === 4;
-    const t1Score = is2v2 ? (state.players.get(ids[0])?.gameScore || 0) + (state.players.get(ids[1])?.gameScore || 0) : 0;
-    const t2Score = is2v2 ? (state.players.get(ids[2])?.gameScore || 0) + (state.players.get(ids[3])?.gameScore || 0) : 0;
-
-    const timeline = ids.map(id => {
-      const p = state.players.get(id);
-      const history = this.playerHistory.get(id) || [];
-      
-      let scoreValue = p?.gameScore || 0;
-      let scoreLabel = `${scoreValue} Points`;
-
-      if (is2v2) {
-        const isTeam1 = id === ids[0] || id === ids[1];
-        const teamScore = isTeam1 ? t1Score : t2Score;
-        scoreValue = teamScore;
-        scoreLabel = `${teamScore} Team Points (${p?.gameScore || 0} Individually)`;
-      }
-
-      return {
-        playerId: id,
-        playerName: p?.name || "Unknown",
-        scoreValue,
-        scoreLabel,
-        isWinner: winners.includes(id),
-        events: history.map((success, idx) => ({
-          label: `Q${idx + 1}`,
-          success
-        }))
-      };
-    }).sort((a, b) => b.scoreValue - a.scoreValue);
-
-    state.lastGameResult = JSON.stringify({
-      type: "timeline",
-      title: "Trivia Breakdown",
-      timeline
-    });
+      state.lastGameResult = JSON.stringify({
+        type: "timeline",
+        title: "Trivia Breakdown",
+        timeline
+      });
+    }
 
     const actionScores = answered;
 

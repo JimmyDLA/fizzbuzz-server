@@ -94,7 +94,9 @@ describe("game modes", { concurrency: 1 }, () => {
     assert.equal(CATEGORIES.includes("Rock Paper Scissors"), false);
     assert.equal(existsSync(join("src/games/RockPaperScissors.ts")), false);
 
-    const games = readdirSync("src/games").filter((name) => name.endsWith(".ts") && name !== "IMiniGame.ts");
+    const games = readdirSync("src/games").filter((name) => (
+      name.endsWith(".ts") && name !== "IMiniGame.ts" && name !== "team2v2.ts"
+    ));
     assert.equal(games.length, 12);
 
     const roots = ["src", "README.md"];
@@ -158,16 +160,18 @@ describe("game modes", { concurrency: 1 }, () => {
   });
 
   it("keeps 2v2 for a team game when exactly 4 players are connected", () => {
-    const room = boot();
-    seat(room, ["ada", "bea", "cal", "dee"]);
-    const categoryIndex = CATEGORIES.indexOf("Tapping Race");
-    const categoryRoll = (categoryIndex + 0.1) / CATEGORIES.length;
-    withRandom([0.1, categoryRoll], () => {
-      assert.equal(room.startWheelPhase(), true);
-    });
-    assert.equal(room.state.currentCategory, "Tapping Race");
-    assert.equal(room.state.currentGameType, "2v2");
-    assert.deepEqual(room.state.selectedPlayers.toArray().slice().sort(), ["ada", "bea", "cal", "dee"]);
+    for (const category of ["Tapping Race", "Simon Says", "Screen Painting", "Perfection"]) {
+      const room = boot();
+      seat(room, ["ada", "bea", "cal", "dee"]);
+      const categoryIndex = CATEGORIES.indexOf(category);
+      const categoryRoll = (categoryIndex + 0.1) / CATEGORIES.length;
+      withRandom([0.1, categoryRoll], () => {
+        assert.equal(room.startWheelPhase(), true);
+      });
+      assert.equal(room.state.currentCategory, category);
+      assert.equal(room.state.currentGameType, "2v2", category);
+      assert.deepEqual(room.state.selectedPlayers.toArray().slice().sort(), ["ada", "bea", "cal", "dee"]);
+    }
   });
 
   it("shuffles 2v2 contestants so teams are not locked to join order", () => {

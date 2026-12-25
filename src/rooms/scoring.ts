@@ -15,7 +15,7 @@ function markNoWinners(state: LobbyState): void {
   } catch {
     return;
   }
-  for (const key of ["leaderboard", "timeline"] as const) {
+  for (const key of ["leaderboard", "timeline", "teams"] as const) {
     const rows = parsed?.[key];
     if (!Array.isArray(rows)) continue;
     for (const row of rows) {

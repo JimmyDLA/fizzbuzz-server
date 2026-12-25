@@ -31,7 +31,8 @@ import {
  * - Score ties: every tied player wins, and a 2v2 tie is both teams win.
  * - A score of 0 is not a win. Nobody acting means everyone drinks and nobody gets +3.
  * - Hot Potato Battle Royale: everyone except the holder gets +3.
- * - Screen Painting timeout: the earliest selected player at the top coverage wins alone.
+ * - Screen Painting timeout: the earliest selected player at the top coverage wins alone in BR.
+ * - 2v2 results are team-only payloads; both teammates share the win.
  */
 
 const score = (points: number, drinks = 0) => ({ score: points, drinks });
@@ -137,12 +138,29 @@ describe("Tapping Race", () => {
       winners: ["a", "b"],
       losers: ["c", "d"],
       tiedIds: [],
-      result: board("Final Tap Counts", [
-        { playerId: "a", playerName: "Ada", scoreValue: 6, scoreLabel: "6 Team Taps (5 Individually)", isWinner: true },
-        { playerId: "b", playerName: "Bea", scoreValue: 6, scoreLabel: "6 Team Taps (1 Individually)", isWinner: true },
-        { playerId: "c", playerName: "Cal", scoreValue: 5, scoreLabel: "5 Team Taps (3 Individually)", isWinner: false },
-        { playerId: "d", playerName: "Dee", scoreValue: 5, scoreLabel: "5 Team Taps (2 Individually)", isWinner: false },
-      ]),
+      result: {
+        type: "leaderboard",
+        mode: "2v2",
+        title: "Final Tap Counts",
+        teams: [
+          {
+            teamIndex: 0,
+            teamLabel: "TEAM 1",
+            members: [{ playerId: "a", playerName: "Ada" }, { playerId: "b", playerName: "Bea" }],
+            teamScore: 6,
+            teamScoreLabel: "6 Team Taps",
+            isWinner: true,
+          },
+          {
+            teamIndex: 1,
+            teamLabel: "TEAM 2",
+            members: [{ playerId: "c", playerName: "Cal" }, { playerId: "d", playerName: "Dee" }],
+            teamScore: 5,
+            teamScoreLabel: "5 Team Taps",
+            isWinner: false,
+          },
+        ],
+      },
     });
 
     const tied = makeState({
@@ -614,13 +632,37 @@ describe("Lumber Cut", () => {
         winners: [],
         losers: ids,
         tiedIds: [],
-        result: board("Lumber Cut Results", players.map((entry) => ({
-          playerId: entry.id,
-          playerName: entry.name,
-          scoreValue: 0,
-          scoreLabel: "0% Cut",
-          isWinner: false,
-        }))),
+        result: type === "2v2"
+          ? {
+              type: "leaderboard",
+              mode: "2v2",
+              title: "Lumber Cut Results",
+              teams: [
+                {
+                  teamIndex: 0,
+                  teamLabel: "TEAM 1",
+                  members: [{ playerId: "a", playerName: "Ada" }, { playerId: "b", playerName: "Bea" }],
+                  teamScore: 0,
+                  teamScoreLabel: "0% Cut",
+                  isWinner: false,
+                },
+                {
+                  teamIndex: 1,
+                  teamLabel: "TEAM 2",
+                  members: [{ playerId: "c", playerName: "Cal" }, { playerId: "d", playerName: "Dee" }],
+                  teamScore: 0,
+                  teamScoreLabel: "0% Cut",
+                  isWinner: false,
+                },
+              ],
+            }
+          : board("Lumber Cut Results", players.map((entry) => ({
+              playerId: entry.id,
+              playerName: entry.name,
+              scoreValue: 0,
+              scoreLabel: "0% Cut",
+              isWinner: false,
+            }))),
       });
     }
   });
@@ -1115,18 +1157,39 @@ describe("Balloon Inflate", () => {
     });
     const poppedGame = new BalloonInflate();
     poppedGame.onInit(popped);
+    popped.timer = 20;
     pumps(poppedGame, popped, "c", 25);
+    assert.equal(popped.timer, 20, "one teammate popping must not end the 2v2 round");
+    assert.equal(JSON.parse(player(popped, "c").gameData).size, 100);
+    pumps(poppedGame, popped, "d", 25);
     finish(poppedGame, popped, {
       scores: { a: score(0, 1), b: score(0, 1), c: score(3), d: score(3) },
       winners: ["c", "d"],
       losers: ["a", "b"],
       tiedIds: [],
-      result: board("Balloon Sizes", [
-        { playerId: "c", playerName: "Cal", scoreValue: 100, scoreLabel: "POPPED", isWinner: true },
-        { playerId: "d", playerName: "Dee", scoreValue: 100, scoreLabel: "POPPED", isWinner: true },
-        { playerId: "a", playerName: "Ada", scoreValue: 0, scoreLabel: "0% Team Total (0% ind.)", isWinner: false },
-        { playerId: "b", playerName: "Bea", scoreValue: 0, scoreLabel: "0% Team Total (0% ind.)", isWinner: false },
-      ]),
+      result: {
+        type: "leaderboard",
+        mode: "2v2",
+        title: "Balloon Sizes",
+        teams: [
+          {
+            teamIndex: 1,
+            teamLabel: "TEAM 2",
+            members: [{ playerId: "c", playerName: "Cal" }, { playerId: "d", playerName: "Dee" }],
+            teamScore: 200,
+            teamScoreLabel: "POPPED",
+            isWinner: true,
+          },
+          {
+            teamIndex: 0,
+            teamLabel: "TEAM 1",
+            members: [{ playerId: "a", playerName: "Ada" }, { playerId: "b", playerName: "Bea" }],
+            teamScore: 0,
+            teamScoreLabel: "0%",
+            isWinner: false,
+          },
+        ],
+      },
     });
 
     const empty = makeState({
@@ -1321,12 +1384,29 @@ describe("Scrabble", () => {
       winners: ["a", "b", "c", "d"],
       losers: [],
       tiedIds: ["a", "b", "c", "d"],
-      result: board("Scrabble Results", [
-        { playerId: "a", playerName: "Ada", scoreValue: 4, scoreLabel: "4 Points (Team: 5)", isWinner: true },
-        { playerId: "c", playerName: "Cal", scoreValue: 3, scoreLabel: "3 Points (Team: 5)", isWinner: true },
-        { playerId: "d", playerName: "Dee", scoreValue: 2, scoreLabel: "2 Points (Team: 5)", isWinner: true },
-        { playerId: "b", playerName: "Bea", scoreValue: 1, scoreLabel: "1 Points (Team: 5)", isWinner: true },
-      ]),
+      result: {
+        type: "leaderboard",
+        mode: "2v2",
+        title: "Scrabble Results",
+        teams: [
+          {
+            teamIndex: 0,
+            teamLabel: "TEAM 1",
+            members: [{ playerId: "a", playerName: "Ada" }, { playerId: "b", playerName: "Bea" }],
+            teamScore: 5,
+            teamScoreLabel: "5 Team Points",
+            isWinner: true,
+          },
+          {
+            teamIndex: 1,
+            teamLabel: "TEAM 2",
+            members: [{ playerId: "c", playerName: "Cal" }, { playerId: "d", playerName: "Dee" }],
+            teamScore: 5,
+            teamScoreLabel: "5 Team Points",
+            isWinner: true,
+          },
+        ],
+      },
     });
 
     const blank = makeState({

@@ -7,7 +7,7 @@ FizzBuzz is an interactive multiplayer party game where players connect to a sha
 ## Features
 
 - **Real-time State Synchronization:** Powered by Colyseus for ultra-low latency multiplayer game loops.
-- **Dynamic Game Modes:** Supports 2v2 Team Battles when exactly 4 players are connected, and Free-for-all Battle Royale (BR) otherwise.
+- **Dynamic Game Modes:** Supports 2v2 Team Battles when exactly 4 players are connected, and Free-for-all Battle Royale (BR) otherwise. Eleven mini-games can run as 2v2: Tapping Race, Math Problem, Trivia, Scrabble, Stake Your Claim, Balloon Inflate, Lumber Cut, Cyclone, Simon Says, Screen Painting, and Perfection. Hot Potato stays Battle Royale.
 - **Practice Mode:** A dedicated, consequence-free practice state that allows players to try out games together before putting drinks on the line.
 - **12 Interactive Mini-Games:**
   - 🏎️ **Tapping Race**: Mash the button as fast as possible.
@@ -22,7 +22,7 @@ FizzBuzz is an interactive multiplayer party game where players connect to a sha
   - 🎨 **Screen Painting**: Swipe to cover the screen in paint before anyone else.
   - 🧩 **Perfection**: Drag shapes into their cutouts before the pop timer springs.
   - 📍 **Stake Your Claim**: Claim one of four territories on the grid. Bigger territories pay more, and a shared claim pays in full.
-- **Automated Leaderboards:** Computes individual and team tallies instantly at the end of each round.
+- **Automated Leaderboards:** Computes individual and team tallies instantly at the end of each round. A 2v2 result is a team payload (`mode: "2v2"`) with `TEAM 1` (`selectedPlayers[0]` + `[1]`) and `TEAM 2` (`[2]` + `[3]`), each listing members, a combined `teamScore`, and `isWinner`. Winning teams sort first. Individual scores are omitted from that payload. Battle Royale results stay per player.
 
 ## Tech Stack
 
