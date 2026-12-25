@@ -23,6 +23,7 @@ import {
   BettingPayoutView,
   BettingRoundPayload,
   BettingWagerView,
+  bettingPayoutWithDoublePoints,
   isBettingRound,
   isNoActionResult,
   Placement,
@@ -2159,8 +2160,8 @@ export class LobbyRoom extends Room {
     this.state.isBettingRound = this.roundIsBetting(this.state.roundCount);
 
     // Double Points adds another +3 on top of the standard +3.
-    // A settled betting round already replaced that +3 with the pot, so it
-    // does not add a further +3. An unsettled resolution still doubles.
+    // A settled betting round already doubled the pot share at settlement, so
+    // it does not add a further +3. An unsettled resolution still doubles.
     if (!this.bettingSettled) {
       applyDoublePoints(this.state);
     }
@@ -2269,15 +2270,19 @@ export class LobbyRoom extends Room {
       const player = this.state.players.get(share.playerId);
       if (!player) continue;
       const wager = this.bettingStakes.get(share.playerId) ?? player.betWager;
-      player.score += share.payout;
-      player.betPayout = share.payout;
-      player.betNet = share.payout - wager;
+      // Real payouts only. Double Points doubles a positive splitPot share
+      // here, while activeEffects is still set. Resolution later clears the
+      // card the same way a non-betting round does, and skips the flat +3.
+      const payout = bettingPayoutWithDoublePoints(share.payout, player.activeEffects);
+      player.score += payout;
+      player.betPayout = payout;
+      player.betNet = payout - wager;
       player.betRank = share.rank;
       payouts.push({
         playerId: share.playerId,
         name: player.name,
         wager,
-        payout: share.payout,
+        payout,
         net: player.betNet,
         rank: share.rank,
       });

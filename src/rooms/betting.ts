@@ -88,6 +88,23 @@ export function isNoActionResult(result: GameResult): boolean {
   return result.winners.length === 0;
 }
 
+/**
+ * Double Points on a real betting payout doubles a positive pot share.
+ * Call this only when `reason === "payout"`. Refunds (`no-action`, `aborted`,
+ * `unresolved`) return the stake unchanged. A 0 share stays 0, and a missing
+ * or corrupt `activeEffects` string leaves the base share as-is.
+ */
+export function bettingPayoutWithDoublePoints(basePayout: number, activeEffects: string): number {
+  if (!(basePayout > 0) || !activeEffects) return basePayout;
+  try {
+    const fx = JSON.parse(activeEffects) as { doublePoints?: unknown };
+    if (fx && fx.doublePoints) return basePayout * 2;
+  } catch {
+    // Corrupt effects leave the base share unchanged.
+  }
+  return basePayout;
+}
+
 interface LeaderboardRow {
   playerId?: unknown;
   scoreValue?: unknown;

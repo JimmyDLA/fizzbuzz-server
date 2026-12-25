@@ -14,6 +14,7 @@ import {
   BETTING_ROUND_EVENT,
   type BettingPayoutPayload,
   type BettingRoundPayload,
+  bettingPayoutWithDoublePoints,
   isBettingRound,
   placeWeights,
   splitPot,
@@ -250,6 +251,150 @@ describe("betting round detection", () => {
     assert.equal(opened.pot, 5);
     assert.equal(opened.mode, "BR");
     assert.equal(opened.wagers.reduce((sum, entry) => sum + entry.wager, 0), 5);
+  });
+});
+
+describe("Double Points betting payout", () => {
+  it("doubles a positive share only when Double Points is active", () => {
+    assert.equal(bettingPayoutWithDoublePoints(7, JSON.stringify({ doublePoints: true })), 14);
+    assert.equal(bettingPayoutWithDoublePoints(2, JSON.stringify({ turbo: true, doublePoints: true })), 4);
+    assert.equal(bettingPayoutWithDoublePoints(0, JSON.stringify({ doublePoints: true })), 0);
+    assert.equal(bettingPayoutWithDoublePoints(7, JSON.stringify({ turbo: true })), 7);
+    assert.equal(bettingPayoutWithDoublePoints(7, ""), 7);
+    assert.equal(bettingPayoutWithDoublePoints(7, "{"), 7);
+  });
+
+  it("pays 1st place 2x the pot share, with matching score, bet fields, and payout event", () => {
+    const { room, broadcasts } = bootRoom();
+    addPlayer(room, "ada", { score: 10, host: true });
+    addPlayer(room, "bea", { score: 10 });
+    addPlayer(room, "cal", { score: 10 });
+    room.state.roundCount = 4;
+    room.state.players.get("ada")!.gameScore = 30;
+    room.state.players.get("bea")!.gameScore = 20;
+    room.state.players.get("cal")!.gameScore = 10;
+    room.state.players.get("ada")!.activeEffects = JSON.stringify({ doublePoints: true });
+
+    room.startWheelPhase();
+    room.activeGame = new TappingRace();
+    room.applyActiveGameResult();
+
+    const ada = room.state.players.get("ada")!;
+    assert.equal(ada.betPayout, 14);
+    assert.equal(ada.betNet, 14 - 3);
+    assert.equal(ada.score, 10 - 3 + 14);
+    assert.equal(room.state.players.get("bea")?.betPayout, 2);
+    assert.equal(room.state.players.get("cal")?.betPayout, 0);
+    const [paid] = events<BettingPayoutPayload>(broadcasts, BETTING_PAYOUT_EVENT);
+    assert.equal(paid.reason, "payout");
+    assert.equal(paid.refunded, false);
+    const adaPaid = paid.payouts.find((entry) => entry.playerId === "ada");
+    assert.ok(adaPaid);
+    assert.equal(adaPaid.payout, 14);
+    assert.equal(adaPaid.net, 11);
+    assert.equal(adaPaid.net, ada.betNet);
+
+    room.startResolutionPhase();
+    assert.equal(ada.score, 21, "resolution does not add a flat +3 on top of the doubled payout");
+    assert.equal(ada.betPayout, 14);
+    assert.equal(ada.activeEffects, "");
+  });
+
+  it("pays 2nd place 2x the pot share when that seat holds Double Points", () => {
+    const { room, broadcasts } = bootRoom();
+    addPlayer(room, "ada", { score: 10, host: true });
+    addPlayer(room, "bea", { score: 10 });
+    addPlayer(room, "cal", { score: 10 });
+    room.state.roundCount = 4;
+    room.state.players.get("ada")!.gameScore = 30;
+    room.state.players.get("bea")!.gameScore = 20;
+    room.state.players.get("cal")!.gameScore = 10;
+    room.state.players.get("bea")!.activeEffects = JSON.stringify({ doublePoints: true });
+
+    room.startWheelPhase();
+    room.activeGame = new TappingRace();
+    room.applyActiveGameResult();
+    room.startResolutionPhase();
+
+    const bea = room.state.players.get("bea")!;
+    assert.equal(room.state.players.get("ada")?.betPayout, 7);
+    assert.equal(bea.betPayout, 4);
+    assert.equal(bea.betNet, 4 - 3);
+    assert.equal(bea.score, 10 - 3 + 4);
+    assert.equal(bea.activeEffects, "");
+    const [paid] = events<BettingPayoutPayload>(broadcasts, BETTING_PAYOUT_EVENT);
+    const beaPaid = paid.payouts.find((entry) => entry.playerId === "bea");
+    assert.ok(beaPaid);
+    assert.equal(beaPaid.payout, 4);
+    assert.equal(beaPaid.net, 1);
+  });
+
+  it("pays 0 to a 0-payout seat that holds Double Points", () => {
+    const { room, broadcasts } = bootRoom();
+    addPlayer(room, "ada", { score: 10, host: true });
+    addPlayer(room, "bea", { score: 10 });
+    addPlayer(room, "cal", { score: 10 });
+    room.state.roundCount = 4;
+    room.state.players.get("ada")!.gameScore = 30;
+    room.state.players.get("bea")!.gameScore = 20;
+    room.state.players.get("cal")!.gameScore = 10;
+    room.state.players.get("cal")!.activeEffects = JSON.stringify({ doublePoints: true });
+
+    room.startWheelPhase();
+    room.activeGame = new TappingRace();
+    room.applyActiveGameResult();
+    room.startResolutionPhase();
+
+    const cal = room.state.players.get("cal")!;
+    assert.equal(cal.betPayout, 0);
+    assert.equal(cal.betNet, -3);
+    assert.equal(cal.score, 10 - 3);
+    assert.equal(cal.activeEffects, "");
+    const [paid] = events<BettingPayoutPayload>(broadcasts, BETTING_PAYOUT_EVENT);
+    const calPaid = paid.payouts.find((entry) => entry.playerId === "cal");
+    assert.ok(calPaid);
+    assert.equal(calPaid.payout, 0);
+    assert.equal(calPaid.net, -3);
+  });
+
+  it("does not double a no-action refund for a Double Points holder", () => {
+    const { room, broadcasts } = bootRoom();
+    for (const id of ["ada", "bea", "cal"]) {
+      addPlayer(room, id, { score: 4, host: id === "ada" });
+    }
+    room.state.roundCount = 4;
+    room.state.players.get("ada")!.activeEffects = JSON.stringify({ doublePoints: true });
+    room.startWheelPhase();
+    room.activeGame = new TappingRace();
+    room.applyActiveGameResult();
+
+    assertNoActionRefund(room, broadcasts, { ada: 4, bea: 4, cal: 4 });
+    assert.equal(room.state.players.get("ada")?.betPayout, 3);
+    assert.equal(room.state.players.get("ada")?.score, 4);
+  });
+
+  it("does not double an aborted refund for a Double Points holder", async () => {
+    const { room, broadcasts } = bootRoom();
+    const ada = addPlayer(room, "ada", { host: true, score: 8 });
+    const bea = addPlayer(room, "bea", { score: 8 });
+    enterChart(room, [ada, bea]);
+    playUnresolvedRounds(room, [ada, bea], 4);
+    spin(room, [ada, bea]);
+    room.state.players.get("ada")!.activeEffects = JSON.stringify({ doublePoints: true });
+    assert.equal(room.state.players.get("ada")?.score, 5);
+    assert.equal(room.state.bettingPot, 6);
+
+    room.state.phase = "playing";
+    await room.onLeave(bea as unknown as Client, CloseCode.CONSENTED);
+
+    assert.equal(room.state.players.get("ada")?.score, 8);
+    const refunds = events<BettingPayoutPayload>(broadcasts, BETTING_PAYOUT_EVENT);
+    const aborted = refunds[refunds.length - 1];
+    assert.equal(aborted.reason, "aborted");
+    assert.equal(aborted.refunded, true);
+    const adaRefund = aborted.payouts.find((entry) => entry.playerId === "ada");
+    assert.ok(adaRefund);
+    assert.equal(adaRefund.payout, 3);
   });
 });
 
@@ -1171,7 +1316,7 @@ describe("betting round resolution", () => {
     assert.ok(podium.every((entry) => entry.score !== 12));
   });
 
-  it("shares a tied placement and does not add +3 for the player holding Double Points", () => {
+  it("shares a tied placement and doubles the pot share for the player holding Double Points", () => {
     const { room } = bootRoom();
     addPlayer(room, "ada", { score: 10, host: true });
     addPlayer(room, "bea", { score: 10 });
@@ -1197,14 +1342,15 @@ describe("betting round resolution", () => {
       const found = [...room.state.players.values()].filter((player) => player.gameScore === gameScore);
       return found.map((player) => player.betPayout).sort((a, b) => b - a);
     };
-    assert.deepEqual(byScore(10), [8, 8]);
+    assert.deepEqual(byScore(10), [16, 16]);
     assert.deepEqual(byScore(8), [2]);
     assert.deepEqual(byScore(6), [0]);
     assert.deepEqual(byScore(4), [0]);
     assert.deepEqual(byScore(2), [0]);
     for (const id of ["ada", "bea"]) {
       const player = room.state.players.get(id)!;
-      assert.equal(player.score, 10 - 3 + 8, `${id} does not get +3 or +6 on top of the pot`);
+      assert.equal(player.score, 10 - 3 + 16, `${id} gets 2x the pot share and no extra +3`);
+      assert.equal(player.betNet, 16 - 3);
       assert.equal(player.drinks, 0);
       assert.equal(player.activeEffects, "");
     }
