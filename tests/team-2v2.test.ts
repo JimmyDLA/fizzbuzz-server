@@ -17,6 +17,7 @@ import {
   is2v2Round,
 } from "../src/games/team2v2";
 import { Trivia } from "../src/games/Trivia";
+import { Perfection } from "../src/games/Perfection";
 import { LobbyRoom, NON_2V2_CATEGORIES } from "../src/rooms/LobbyRoom";
 import { LobbyState } from "../src/rooms/schema/LobbyState";
 import {
@@ -210,7 +211,7 @@ describe("LobbyRoom 2v2 safety net", () => {
 });
 
 describe("2v2 team payloads", () => {
-  it("emits team-only results for all 10 2v2 games and keeps BR payloads individual", () => {
+  it("emits team-only results for all 11 2v2 games and keeps BR payloads individual", () => {
     const cases: Array<{
       title: string;
       type: "leaderboard" | "timeline";
@@ -315,6 +316,17 @@ describe("2v2 team payloads", () => {
           pumps(game, state, "a", 3);
           pumps(game, state, "c", 1);
           settle(game, state);
+        },
+      },
+      {
+        title: "Perfection Placement Results",
+        type: "leaderboard",
+        run: (state) => {
+          player(state, "a").gameScore = 8;
+          player(state, "b").gameScore = 4;
+          player(state, "c").gameScore = 3;
+          player(state, "d").gameScore = 2;
+          settle(new Perfection(), state);
         },
       },
     ];
@@ -599,8 +611,134 @@ describe("Simon Says 2v2", () => {
   });
 });
 
+describe("Perfection 2v2 both-finish", () => {
+  function placeAll(game: Perfection, state: LobbyState, id: string): void {
+    withClock((advance) => {
+      repeat(16, () => {
+        game.onMessage(client(id), { action: "place" }, state);
+        advance(120);
+      });
+    });
+  }
+
+  it("locks one finished player at 16 without ending the round and ignores further places", () => {
+    const state = four("2v2");
+    const game = new Perfection();
+    game.onInit(state);
+    state.timer = 18;
+    placeAll(game, state, "a");
+    assert.equal(state.timer, 18);
+    assert.equal(player(state, "a").gameScore, 16);
+    const data = JSON.parse(player(state, "a").gameData);
+    assert.equal(data.finished, false);
+    assert.deepEqual(data.finishedPlayerIds, ["a"]);
+    withClock((advance) => {
+      repeat(3, () => {
+        game.onMessage(client("a"), { action: "place" }, state);
+        advance(120);
+      });
+      game.onMessage(client("b"), { action: "place" }, state);
+    });
+    assert.equal(player(state, "a").gameScore, 16);
+    assert.equal(player(state, "b").gameScore, 1);
+  });
+
+  it("ends early when both teammates place all 16 shapes", () => {
+    const state = four("2v2");
+    const game = new Perfection();
+    game.onInit(state);
+    state.timer = 18;
+    placeAll(game, state, "a");
+    placeAll(game, state, "b");
+    assert.equal(state.timer, 1);
+    assert.equal(JSON.parse(player(state, "a").gameData).finished, true);
+    finish(game, state, {
+      scores: {
+        a: { score: 3, drinks: 0 },
+        b: { score: 3, drinks: 0 },
+        c: { score: 0, drinks: 1 },
+        d: { score: 0, drinks: 1 },
+      },
+      winners: ["a", "b"],
+      losers: ["c", "d"],
+      tiedIds: [],
+    });
+    const result = parsed(state);
+    assert.equal(result.mode, "2v2");
+    assert.equal(result.teams[0].teamIndex, 0);
+    assert.equal(result.teams[0].teamScore, 32);
+    assert.equal(result.teams[0].teamScoreLabel, "32 Matched");
+    assert.equal(result.teams[0].isWinner, true);
+    assert.equal(result.leaderboard, undefined);
+  });
+
+  it("compares combined matched shapes on timeout, including ties", () => {
+    const ahead = four("2v2");
+    player(ahead, "a").gameScore = 10;
+    player(ahead, "b").gameScore = 6;
+    player(ahead, "c").gameScore = 9;
+    player(ahead, "d").gameScore = 4;
+    finish(new Perfection(), ahead, {
+      scores: {
+        a: { score: 3, drinks: 0 },
+        b: { score: 3, drinks: 0 },
+        c: { score: 0, drinks: 1 },
+        d: { score: 0, drinks: 1 },
+      },
+      winners: ["a", "b"],
+      losers: ["c", "d"],
+      tiedIds: [],
+    });
+    const aheadResult = parsed(ahead);
+    assert.equal(aheadResult.teams[0].teamScore, 16);
+    assert.equal(aheadResult.teams[0].teamScoreLabel, "16 Matched");
+    assert.equal(aheadResult.teams[1].teamScore, 13);
+
+    const tied = four("2v2");
+    player(tied, "a").gameScore = 7;
+    player(tied, "b").gameScore = 5;
+    player(tied, "c").gameScore = 8;
+    player(tied, "d").gameScore = 4;
+    finish(new Perfection(), tied, {
+      scores: {
+        a: { score: 3, drinks: 0 },
+        b: { score: 3, drinks: 0 },
+        c: { score: 3, drinks: 0 },
+        d: { score: 3, drinks: 0 },
+      },
+      winners: ["a", "b", "c", "d"],
+      losers: [],
+      tiedIds: ["a", "b", "c", "d"],
+    });
+  });
+
+  it("keeps BR finishing as an immediate individual win", () => {
+    const state = makeState({
+      type: "BR",
+      players: [
+        { id: "a", name: "Ada" },
+        { id: "b", name: "Bea" },
+      ],
+    });
+    const game = new Perfection();
+    game.onInit(state);
+    state.timer = 12;
+    placeAll(game, state, "a");
+    assert.equal(state.timer, 1);
+    finish(game, state, {
+      scores: { a: { score: 3, drinks: 0 }, b: { score: 0, drinks: 1 } },
+      winners: ["a"],
+      losers: ["b"],
+      tiedIds: [],
+    });
+    const result = parsed(state);
+    assert.equal(result.leaderboard[0].scoreLabel, "16 Matched");
+    assert.equal(result.mode, undefined);
+  });
+});
+
 describe("2v2 game pool", () => {
-  it("keeps Hot Potato and Perfection BR-only and allows Simon Says and Screen Painting", () => {
-    assert.deepEqual([...NON_2V2_CATEGORIES], ["Hot Potato", "Perfection"]);
+  it("keeps only Hot Potato BR-only and allows Perfection as 2v2", () => {
+    assert.deepEqual([...NON_2V2_CATEGORIES], ["Hot Potato"]);
   });
 });

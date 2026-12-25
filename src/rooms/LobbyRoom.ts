@@ -64,7 +64,7 @@ export const GAME_TYPES = ["2v2", "BR"] as const;
 export const CATEGORIES = ["Tapping Race", "Math Problem", "Hot Potato", "Lumber Cut", "Trivia", "Cyclone", "Balloon Inflate", "Simon Says", "Scrabble", "Screen Painting", "Perfection", "Stake Your Claim"];
 const EXCLUDED_TURBO_GAMES = ["Hot Potato", "Simon Says"];
 /** Mini-games that stay Battle Royale when the wheel or a client asks for 2v2. */
-export const NON_2V2_CATEGORIES = ["Hot Potato", "Perfection"];
+export const NON_2V2_CATEGORIES = ["Hot Potato"];
 
 /**
  * Dev-only host tools (`dev_start_wheel`, `dev_award_card`, `dev_force_betting`).

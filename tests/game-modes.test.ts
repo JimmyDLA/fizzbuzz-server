@@ -160,7 +160,7 @@ describe("game modes", { concurrency: 1 }, () => {
   });
 
   it("keeps 2v2 for a team game when exactly 4 players are connected", () => {
-    for (const category of ["Tapping Race", "Simon Says", "Screen Painting"]) {
+    for (const category of ["Tapping Race", "Simon Says", "Screen Painting", "Perfection"]) {
       const room = boot();
       seat(room, ["ada", "bea", "cal", "dee"]);
       const categoryIndex = CATEGORIES.indexOf(category);

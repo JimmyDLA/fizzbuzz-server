@@ -7,7 +7,7 @@ FizzBuzz is an interactive multiplayer party game where players connect to a sha
 ## Features
 
 - **Real-time State Synchronization:** Powered by Colyseus for ultra-low latency multiplayer game loops.
-- **Dynamic Game Modes:** Supports 2v2 Team Battles when exactly 4 players are connected, and Free-for-all Battle Royale (BR) otherwise. Ten mini-games can run as 2v2: Tapping Race, Math Problem, Trivia, Scrabble, Stake Your Claim, Balloon Inflate, Lumber Cut, Cyclone, Simon Says, and Screen Painting. Hot Potato and Perfection stay Battle Royale.
+- **Dynamic Game Modes:** Supports 2v2 Team Battles when exactly 4 players are connected, and Free-for-all Battle Royale (BR) otherwise. Eleven mini-games can run as 2v2: Tapping Race, Math Problem, Trivia, Scrabble, Stake Your Claim, Balloon Inflate, Lumber Cut, Cyclone, Simon Says, Screen Painting, and Perfection. Hot Potato stays Battle Royale.
 - **Practice Mode:** A dedicated, consequence-free practice state that allows players to try out games together before putting drinks on the line.
 - **12 Interactive Mini-Games:**
   - 🏎️ **Tapping Race**: Mash the button as fast as possible.
