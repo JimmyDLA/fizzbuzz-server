@@ -85,6 +85,7 @@ export function scoreGameResult(state: LobbyState, result: GameResult): GameResu
  * Extra +3 for each winning player who has Double Points active.
  * Applied at resolution, after the standard +3, so a winning holder ends at +6.
  * Losers are not in lastWinners, so a losing holder gets no points.
+ * A settled betting round does not call this. It doubles the pot share instead.
  */
 export function applyDoublePoints(state: LobbyState): void {
   state.lastWinners.forEach(winnerId => {
