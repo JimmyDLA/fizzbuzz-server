@@ -150,7 +150,7 @@ describe("respin only after the wheel lands", { concurrency: 1 }, () => {
     assert.ok(adaPlayer);
     adaPlayer.isReady = true;
     room.state.currentCategory = "Scrabble";
-    room.state.currentGameType = "1v1";
+    room.state.currentGameType = "BR";
     room.state.selectedPlayers.push("ada", "bea");
 
     play(room, ada, "RESPIN");
@@ -159,7 +159,7 @@ describe("respin only after the wheel lands", { concurrency: 1 }, () => {
     assert.equal(room.state.phase, "chart");
     assert.equal(room.state.wheelLanded, false);
     assert.equal(room.state.currentCategory, "Scrabble");
-    assert.equal(room.state.currentGameType, "1v1");
+    assert.equal(room.state.currentGameType, "BR");
     assert.deepEqual(room.state.selectedPlayers.toArray(), ["ada", "bea"]);
     assert.equal(room.state.roundCount, 0);
     assert.equal(adaPlayer.isReady, true);
@@ -290,8 +290,8 @@ describe("respin only after the wheel lands", { concurrency: 1 }, () => {
     const { room, clients } = seat(["ada", "bea"]);
     const [ada, bea] = clients;
     room.state.phase = "chart";
-    assert.equal(room.forceWheelPhase("1v1", "Trivia", ["ada", "bea"]), true);
-    assert.equal(room.state.currentGameType, "1v1");
+    assert.equal(room.forceWheelPhase("BR", "Trivia", ["ada", "bea"]), true);
+    assert.equal(room.state.currentGameType, "BR");
     assert.equal(room.state.wheelLanded, true);
 
     await room.onLeave(bea as unknown as Client, CloseCode.CONSENTED);
@@ -328,8 +328,8 @@ describe("respin only after the wheel lands", { concurrency: 1 }, () => {
     }
   });
 
-  for (const mode of ["1v1", "2v2", "BR"] as const) {
-    const ids = mode === "2v2" ? ["ada", "bea", "cal", "dee"] : mode === "BR" ? ["ada", "bea", "cal"] : ["ada", "bea"];
+  for (const mode of ["BR", "2v2"] as const) {
+    const ids = mode === "2v2" ? ["ada", "bea", "cal", "dee"] : ["ada", "bea", "cal"];
     const category = mode === "2v2" ? "Lumber Cut" : "Trivia";
 
     it(`rejects Respin before a ${mode} result and re-spins after that wheel lands`, () => {
@@ -432,7 +432,7 @@ describe("respin only after the wheel lands", { concurrency: 1 }, () => {
       give(wild.room, "ada", "WILD CARD");
       play(wild.room, wild.clients[0], "WILD CARD", {
         category: "Trivia",
-        type: "1v1",
+        type: "BR",
         selectedPlayers: ["ada", "bea"],
       });
       assert.deepEqual(hand(wild.room, "ada"), []);

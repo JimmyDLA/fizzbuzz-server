@@ -16,7 +16,7 @@ import { client, makeState, player } from "./helpers";
 
 function roundState(ids: Array<{ id: string; name: string }>): LobbyState {
   return makeState({
-    type: ids.length > 2 ? "BR" : "1v1",
+    type: "BR",
     category: "Simon Says",
     players: ids,
   });
@@ -159,8 +159,8 @@ describe("Simon Says phase timing", () => {
     const state = pair();
     game.onInit(state);
     openGo(game, state, 1, 1);
-    mock.timers.tick(GO_PHASE_MS);
     const first = data(state).sequence[0];
+    mock.timers.tick(GO_PHASE_MS);
     game.onMessage(client("a"), { action: "tap", color: first }, state);
     game.onMessage(client("b"), { action: "tap", color: first }, state);
     assert.equal(phase(state), "watch");
@@ -204,10 +204,10 @@ describe("Simon Says phase timing", () => {
     assert.equal(data(state).isGameOver, false);
   });
 
-  it("counts a go tap in 1v1, 2v2, and battle royale", () => {
+  it("counts a go tap in BR, 2v2, and battle royale", () => {
     const names: Record<string, string> = { a: "Ada", b: "Bea", c: "Cal", d: "Dee" };
     const modes: Array<{ type: string; ids: string[] }> = [
-      { type: "1v1", ids: ["a", "b"] },
+      { type: "BR", ids: ["a", "b"] },
       { type: "2v2", ids: ["a", "b", "c", "d"] },
       { type: "BR", ids: ["a", "b", "c"] },
     ];
@@ -398,8 +398,8 @@ describe("Simon Says phase timing", () => {
     const state = roundState([{ id: "a", name: "Ada" }]);
     game.onInit(state);
     mock.timers.tick(simonSaysPlaybackMs(1, 1));
-    mock.timers.tick(GO_PHASE_MS);
     const first = data(state).sequence[0];
+    mock.timers.tick(GO_PHASE_MS);
     game.onMessage(client("a"), { action: "tap", color: first }, state);
 
     assert.equal(phase(state), "watch");
@@ -451,12 +451,13 @@ describe("Simon Says phase timing", () => {
     assert.equal(data(state, "a").phase, "input");
     assert.equal(state.timer, full - 2);
     assert.equal(data(state, "b").currentRound, 1);
-    assert.equal(data(state, "b").sequence.length, 1);
+    assert.equal(data(state, "b").sequence, undefined);
+    assert.equal(data(state, "b").sequenceLength, 1);
   });
 
   it("leaves other games on the one-second room clock", () => {
     const state = makeState({
-      type: "1v1",
+      type: "BR",
       category: "Tapping Race",
       players: [
         { id: "a", name: "Ada" },
@@ -522,7 +523,8 @@ describe("Simon Says rejoin through the room", () => {
 
     assert.equal(seatPhase(room, "bea"), "input");
     assert.equal(seatPhase(room, "ada"), "input");
-    assert.equal(JSON.parse(room.state.players.get("bea")!.gameData).sequence.length, 1);
+    assert.equal(JSON.parse(room.state.players.get("bea")!.gameData).sequence, undefined);
+    assert.equal(JSON.parse(room.state.players.get("bea")!.gameData).sequenceLength, 1);
     assert.equal(room.state.timer, simonSaysInputSeconds(1) - 2);
     assert.equal(ada.sessionId, "ada");
 
@@ -531,8 +533,8 @@ describe("Simon Says rejoin through the room", () => {
 
   it("accepts a game_action tap during go and drops one during watch", () => {
     const modes: Array<{ type: string; names: string[] }> = [
-      { type: "1v1", names: ["ada", "bea"] },
-      { type: "2v2", names: ["ada", "bea", "cal", "dee"] },
+      { type: "BR", names: ["ada", "bea"] },
+      { type: "BR", names: ["ada", "bea", "cal", "dee"] },
       { type: "BR", names: ["ada", "bea", "cal"] },
     ];
 

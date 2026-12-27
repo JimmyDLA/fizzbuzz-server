@@ -6,14 +6,15 @@ import { MathProblem } from "../games/MathProblem";
 import { HotPotato } from "../games/HotPotato";
 import { LumberCut } from "../games/LumberCut";
 import { Trivia } from "../games/Trivia";
-import { RockPaperScissors } from "../games/RockPaperScissors";
 import { Cyclone } from "../games/Cyclone";
 import { BalloonInflate } from "../games/BalloonInflate";
 import { SimonSays } from "../games/SimonSays";
 import { Scrabble } from "../games/Scrabble";
 import { ScreenPainting } from "../games/ScreenPainting";
 import { Perfection } from "../games/Perfection";
-import { applyDoublePoints, applyDrinks, applyNoActionRound, scoreGameResult } from "./scoring";
+import { StakeYourClaim } from "../games/StakeYourClaim";
+import { applyDoublePoints, applyNoActionRound, scoreGameResult } from "./scoring";
+import { apply2v2WinnerSafetyNet } from "../games/team2v2";
 import {
   BETTING_PAYOUT_EVENT,
   BETTING_ROUND_EVENT,
@@ -22,6 +23,7 @@ import {
   BettingPayoutView,
   BettingRoundPayload,
   BettingWagerView,
+  bettingPayoutWithDoublePoints,
   isBettingRound,
   isNoActionResult,
   Placement,
@@ -44,10 +46,26 @@ import {
   upcomingRoundNumber,
 } from "./matchLength";
 import { specialtyCardDropPool, specialtyCardRarity } from "./specialtyCards";
+import type { OnlineJoinAuth } from "../online/onlineAuth";
+import {
+  countdownPhaseSeconds,
+  defaultPlayingTimerSeconds,
+  gameTickMs,
+  playingTimerSecondsForCategory,
+  postGameWaitMs,
+} from "../online/onlineTiming";
+import { throttleJoinFromAuth } from "../security/joinThrottle";
+import {
+  ConnectionMessageRateLimiter,
+  wrapOnMessageWithRateLimit,
+} from "../security/messageRateLimit";
+import { redactSensitiveForLog } from "../security/redactSensitive";
 
-const GAME_TYPES = ["1v1", "2v2", "BR"];
-const CATEGORIES = ["Tapping Race", "Math Problem", "Hot Potato", "Lumber Cut", "Trivia", "Rock Paper Scissors", "Cyclone", "Balloon Inflate", "Simon Says", "Scrabble", "Screen Painting", "Perfection"];
-const EXCLUDED_TURBO_GAMES = ["Hot Potato", "Rock Paper Scissors", "Simon Says"];
+export const GAME_TYPES = ["2v2", "BR"] as const;
+export const CATEGORIES = ["Tapping Race", "Math Problem", "Hot Potato", "Lumber Cut", "Trivia", "Cyclone", "Balloon Inflate", "Simon Says", "Scrabble", "Screen Painting", "Perfection", "Stake Your Claim"];
+const EXCLUDED_TURBO_GAMES = ["Hot Potato", "Simon Says"];
+/** Mini-games that stay Battle Royale when the wheel or a client asks for 2v2. */
+export const NON_2V2_CATEGORIES = ["Hot Potato"];
 
 /**
  * Dev-only host tools (`dev_start_wheel`, `dev_award_card`, `dev_force_betting`).
@@ -97,7 +115,7 @@ export class LobbyRoom extends Room {
   maxClients = MAX_ROOM_PLAYERS;
   gameLoopInterval: any;
   activeGame: IMiniGame | null = null;
-  private disconnectedPlayersCache = new Map<string, { score: number, drinks: number, cards: string[], cardAcquiredAt: number[], cardEarnedRounds?: number[], activeEffects: string }>();
+  private disconnectedPlayersCache = new Map<string, { score: number, drinks: number, cards: string[], cardAcquiredAt: number[], cardEarnedRounds?: number[], activeEffects: string, userId?: string }>();
   /** Parallel to `player.cards`: lower means held longer. Keyed by session id. */
   private cardAcquiredAt = new Map<string, number[]>();
   private nextAcquiredAt = 1;
@@ -135,8 +153,97 @@ export class LobbyRoom extends Room {
   private shieldHoldTimer: ReturnType<typeof setTimeout> | null = null;
   /** Code held until the room is disposed, including the gap before the matchmaker lists it. */
   private claimedRoomCode: string | null = null;
+  /** Per-connection token bucket. Created in onCreate before handlers register. */
+  private messageRateLimiter = new ConnectionMessageRateLimiter();
+  /**
+   * Mini-games that have actually started this match. A wheel spin, Respin, or
+   * Wild Card does not add here; the category is recorded when countdown or
+   * play begins so a skipped game stays in the pool.
+   */
+  private playedCategories = new Set<string>();
+  /** Last mini-game that started this match. Used so a refill cannot repeat it immediately. */
+  private lastPlayedCategory: string | null = null;
 
-  onAuth(client: Client, options: any, request: any) {
+  /** Test hook so a suite can install a tighter bucket without touching process env. */
+  replaceMessageRateLimiterForTests(limiter: ConnectionMessageRateLimiter): void {
+    this.messageRateLimiter = limiter;
+  }
+
+  /** Party lobbies need 2 connected players. Online rooms override this to 3. */
+  protected get minConnectedPlayers(): number {
+    return MIN_CONNECTED_PLAYERS;
+  }
+
+  /** True after the podium is filled. Online rooms read this before an early end. */
+  protected get matchIsOver(): boolean {
+    return this.matchOver;
+  }
+
+  /**
+   * Party rooms match seats by typed name. Online rooms override this and
+   * match by the verified `client.auth.userId` from ON-8.
+   */
+  protected isOnlineRoom(): boolean {
+    return false;
+  }
+
+  /** Seconds an abnormal disconnect keeps its seat. Online rooms override this. */
+  protected reconnectGraceSeconds(): number {
+    return RECONNECT_GRACE_SECONDS;
+  }
+
+  /** Verified `{ userId, displayName }` from online `onAuth`. Party rooms ignore this. */
+  protected onlineJoinAuth(client: Client): OnlineJoinAuth | null {
+    if (!this.isOnlineRoom()) return null;
+    const auth = client.auth as Partial<OnlineJoinAuth> | undefined;
+    const userId = typeof auth?.userId === "string" ? auth.userId.trim() : "";
+    if (!userId) return null;
+    const displayName = typeof auth?.displayName === "string" ? auth.displayName.trim() : "";
+    return { userId, displayName };
+  }
+
+  /**
+   * Party cache keys stay the typed name. Online cache keys are the verified userId.
+   * An online seat with no userId is not cached, so a later join cannot inherit it by name.
+   */
+  private disconnectCacheKey(player: Player): string | undefined {
+    if (this.isOnlineRoom()) {
+      return player.userId || undefined;
+    }
+    return player.name.toLowerCase();
+  }
+
+  private rememberDisconnectedPlayer(
+    player: Player,
+    cards: string[],
+    cardAcquiredAt: number[],
+    cardEarnedRounds: number[],
+  ): void {
+    const key = this.disconnectCacheKey(player);
+    if (!key) return;
+    this.disconnectedPlayersCache.set(key, {
+      score: player.score,
+      drinks: player.drinks,
+      cards,
+      cardAcquiredAt,
+      cardEarnedRounds,
+      activeEffects: player.activeEffects || "{}",
+      userId: player.userId || undefined,
+    });
+  }
+
+  onAuth(client: Client, options: any, request: any): any {
+    if (this.isOnlineRoom()) {
+      // Display names are not unique online. Two accounts may share a name.
+      // JWT verification belongs on OnlineRoom.onAuth; seat matching uses userId.
+      return true;
+    }
+
+    throttleJoinFromAuth({
+      context: request,
+      partyName: typeof options?.name === "string" ? options.name : undefined,
+    });
+
     const requestedName = options?.name?.trim();
     if (!requestedName) {
       throw new ServerError(400, "Name is required");
@@ -158,7 +265,10 @@ export class LobbyRoom extends Room {
 
   async onCreate(options: any) {
     // Claim before any await so state exists for callers that do not await onCreate.
-    this.assignUniqueRoomCode();
+    this.initializeRoomIdentity();
+    wrapOnMessageWithRateLimit(this, {
+      allow: (client, messageType) => this.messageRateLimiter.allow(client, messageType),
+    });
 
     this.onMessage("ready", (client, message) => {
       if (this.matchOver) return;
@@ -177,8 +287,11 @@ export class LobbyRoom extends Room {
         }
       }
       const blocksOnFloor = this.state.phase === "lobby" || this.state.phase === "chart";
-      if (canReady && message?.isReady === true && blocksOnFloor && !hasEnoughConnectedPlayers(this.state.players)) {
-        client.send(LOBBY_ERROR_EVENT, notEnoughPlayersError());
+      if (canReady && message?.isReady === true && blocksOnFloor && !this.hasEnoughPlayersToStart()) {
+        client.send(LOBBY_ERROR_EVENT, notEnoughPlayersError(this.minConnectedPlayers));
+      }
+      if (canReady) {
+        this.onPlayerReadyToggled(player, message?.isReady === true);
       }
       // Remember the press, but do not leave the phase until the extra card is gone.
       if (this.handBlocksActions(player)) return;
@@ -223,20 +336,14 @@ export class LobbyRoom extends Room {
       }
       const player = this.state.players.get(client.sessionId);
       if (player && this.isCurrentHost(player) && this.state.phase === "chart" && !this.matchOver) {
-        let selectedPlayers = Array.isArray(message?.selectedPlayers) ? message.selectedPlayers : [];
-        if (selectedPlayers.length === 0) {
-          const type = message?.type || "1v1";
-          const needed = type === "1v1" ? 2 : type === "2v2" ? 4 : connectedPlayerIds(this.state.players).length;
-          selectedPlayers = connectedPlayerIds(this.state.players).slice(0, needed);
-        }
-        // The dev menu is an override. The real wheel and a Wild Card still force
-        // Battle Royale on a betting round; only this call passes the override flag.
+        // Partial selectedPlayers from the dev menu are ignored. Every connected player plays.
+        const selectedPlayers = connectedPlayerIds(this.state.players);
         // A round queued by dev_force_betting is a real betting round, so FORCE
         // START goes to Battle Royale with everyone, the same as the wheel.
         const forcedBetting = this.forcedBettingRounds.has(this.displayedRoundNumber());
         if (!this.forceWheelPhase(message?.type, message?.category, selectedPlayers, !forcedBetting)) {
           console.warn("[DevTools] forceWheelPhase failed for dev_start_wheel");
-          client.send(LOBBY_ERROR_EVENT, notEnoughPlayersError());
+          client.send(LOBBY_ERROR_EVENT, notEnoughPlayersError(this.minConnectedPlayers));
         }
       }
     });
@@ -366,12 +473,9 @@ export class LobbyRoom extends Room {
           const category = message.category || CATEGORIES[0];
           const betting = this.roundWillBeBetting();
           // A betting round stays Battle Royale. The card can still pick the game.
-          const selectedPlayers = betting
-            ? connectedPlayerIds(this.state.players)
-            : (message.selectedPlayers || connectedPlayerIds(this.state.players).slice(0, 2));
-          const type = betting
-            ? "BR"
-            : (message.type || (selectedPlayers.length === 2 ? "1v1" : selectedPlayers.length === 4 ? "2v2" : "BR"));
+          // Partial selectedPlayers from older clients are ignored so everyone plays.
+          const selectedPlayers = connectedPlayerIds(this.state.players);
+          const type = betting ? "BR" : (message.type || "BR");
 
           // Reset ready status for all players
           this.clearReadyFlags();
@@ -472,6 +576,18 @@ export class LobbyRoom extends Room {
   }
 
   /**
+   * Party rooms take a unique 4-digit code. Online rooms skip that and keep
+   * the matchmaker id so they never expose or generate a party room code.
+   */
+  protected initializeRoomIdentity(): void {
+    if (this.isOnlineRoom()) {
+      this.setState(new LobbyState());
+      return;
+    }
+    this.assignUniqueRoomCode();
+  }
+
+  /**
    * Pick a 4-digit code no live room holds. The matchmaker listing is written
    * after onCreate, so the code stays reserved until onDispose.
    */
@@ -493,31 +609,45 @@ export class LobbyRoom extends Room {
   }
 
   onJoin(client: Client, options: any) {
-    console.log(client.sessionId, "joined!", options);
+    console.log(client.sessionId, "joined!", redactSensitiveForLog(options));
 
+    const onlineAuth = this.onlineJoinAuth(client);
     const player = new Player();
     player.id = client.sessionId;
-    player.name = options.name?.trim() || `Player ${this.state.players.size + 1}`;
+    player.name = this.playerDisplayName(client, options);
+    if (onlineAuth) player.userId = onlineAuth.userId;
     player.score = 0;
     player.isReady = false;
     player.isConnected = true;
 
     const nameLower = player.name.toLowerCase();
+    const cacheKey = this.isOnlineRoom() ? player.userId : nameLower;
 
-    // Check if player is reconnecting with the same name
+    // Party rooms rejoin by typed name. Online rooms keep one seat per verified
+    // userId, including a previous session that is still connected or waiting
+    // out reconnect grace.
     let existingPlayerId: string | null = null;
     let rejoined = false;
     this.state.players.forEach((p, sessionId) => {
-      if (p.name.toLowerCase() === nameLower && !p.isConnected) {
+      if (sessionId === client.sessionId) return;
+      if (this.isOnlineRoom()) {
+        if (player.userId && p.userId === player.userId) {
+          existingPlayerId = sessionId;
+        }
+        return;
+      }
+      if (p.isConnected) return;
+      if (p.name.toLowerCase() === nameLower) {
         existingPlayerId = sessionId;
       }
     });
 
     if (existingPlayerId) {
-      // Inherit state from the disconnected session. Host is chosen afterwards,
+      // Inherit state from the previous session. Host is chosen afterwards,
       // so a stale isHost flag cannot follow the player onto a new session.
       const oldPlayer = this.state.players.get(existingPlayerId);
       if (oldPlayer) {
+        if (oldPlayer.userId) player.userId = oldPlayer.userId;
         player.score = oldPlayer.score;
         player.drinks = oldPlayer.drinks;
         player.betWager = oldPlayer.betWager;
@@ -538,11 +668,12 @@ export class LobbyRoom extends Room {
       this.clearPendingDiscardTimer(existingPlayerId);
       this.cardAcquiredAt.delete(existingPlayerId);
       this.state.players.delete(existingPlayerId);
+      this.dropReplacedSeatReservation(existingPlayerId);
       rejoined = true;
-      console.log(`[Rejoin] ${player.name} rejoined from active disconnected session.`);
-    } else if (this.disconnectedPlayersCache.has(nameLower)) {
+      console.log(`[Rejoin] ${player.name} rejoined from previous session ${existingPlayerId}.`);
+    } else if (cacheKey && this.disconnectedPlayersCache.has(cacheKey)) {
       // Inherit stats from cache
-      const cached = this.disconnectedPlayersCache.get(nameLower);
+      const cached = this.disconnectedPlayersCache.get(cacheKey);
       if (cached) {
         player.score = cached.score;
         player.drinks = cached.drinks;
@@ -553,7 +684,7 @@ export class LobbyRoom extends Room {
           player.activeEffects = cached.activeEffects;
         }
       }
-      this.disconnectedPlayersCache.delete(nameLower);
+      this.disconnectedPlayersCache.delete(cacheKey);
       rejoined = true;
       console.log(`[Rejoin] ${player.name} rejoined from offline cache.`);
     }
@@ -562,6 +693,7 @@ export class LobbyRoom extends Room {
     this.discardOldestOverCap(player);
     this.keepJoinOrder(client.sessionId);
     this.state.players.set(client.sessionId, player);
+    this.dropDuplicateOnlineUserSeats(client.sessionId, player.userId);
     this.ensureConnectedHost();
     // A joiner is not ready. Re-check so they cannot inherit an all-ready spin.
     this.checkAllReady();
@@ -775,19 +907,88 @@ export class LobbyRoom extends Room {
     }
     this.stopPendingDiscardTimers();
     this.clearShieldHolds();
-    // A hang (RPS sudden death with no picks) never reaches a result. Dispose
-    // is an abort: give every stake back before the room goes away. A pot that
+    this.messageRateLimiter.clear();
+    // Dispose is an abort: give every stake back before the room goes away. A pot that
     // already settled stays where it was paid. A create that failed before
     // setState has nothing to refund. This is the only onDispose.
     if (this.state) this.resetBettingAfterAbort();
     this.releaseClaimedRoomCode();
   }
 
+  /** Party joins use the name the client sent. Online rooms use the verified profile. */
+  protected playerDisplayName(client: Client, options: any): string {
+    const onlineAuth = this.onlineJoinAuth(client);
+    if (onlineAuth?.displayName) return onlineAuth.displayName;
+    return options?.name?.trim() || `Player ${this.state.players.size + 1}`;
+  }
+
+  protected hasEnoughPlayersToStart(onlyIds?: readonly string[]): boolean {
+    return hasEnoughConnectedPlayers(this.state.players, onlyIds, this.minConnectedPlayers);
+  }
+
+  /**
+   * Called when the room leaves the waiting lobby for chart.
+   * Online rooms lock here so nobody can join mid-match.
+   */
+  protected onMatchStarted(): void {}
+
+  /**
+   * Party rooms ignore ready-up countdown hooks. Online rooms cancel or start
+   * the countdown from these.
+   */
+  protected onPlayerReadyToggled(_player: Player, _isReady: boolean): void {}
+
+  /** Online rooms evaluate the ready-up countdown instead of starting immediately. */
+  protected evaluateOnlineReadyUp(): void {}
+
+  /**
+   * Leave the waiting lobby for chart. Shared by party start and the online
+   * countdown completing.
+   */
+  protected beginMatchFromLobby(): void {
+    // The lobby screen paints these indicators until its navigation effect
+    // runs. Clearing isReady in the same patch flashes every one yellow.
+    // Send the phase change while everyone is still ready, then clear for
+    // the chart ready check. Restart the patch interval so that clear
+    // cannot go out on a tick that is already due.
+    this.lobbyStartPatch = true;
+    try {
+      this.state.phase = "chart";
+      this.state.startsAt = 0;
+      this.state.isBettingRound = this.roundIsBetting(upcomingRoundNumber(this.state.roundCount));
+      this.state.wheelLanded = false;
+      this.broadcastPatch();
+    } finally {
+      this.lobbyStartPatch = false;
+    }
+    this.clearReadyFlags();
+    this.resetPlayedCategories();
+    // setInterval does not fire early, but the current one may already be due.
+    // Restarting it keeps the ready clear off the phase-change packet.
+    const patchRate = this.patchRate;
+    if (typeof patchRate === "number" && patchRate > 0) {
+      this.patchRate = patchRate;
+    }
+    this.onMatchStarted();
+  }
+
+  /**
+   * Called when a start is cancelled before gameplay, or the room returns to lobby.
+   * Online rooms unlock here so the pool can fill again.
+   */
+  protected onMatchStartCancelled(): void {}
+
+  /**
+   * Re-apply an explicit match lock after a leave. Colyseus unlocks a room that
+   * only hit `maxClients` once a seat opens; an in-progress online match must stay closed.
+   */
+  protected keepMatchLock(): void {}
+
   /**
    * Host-only actions must use this. True only for the single connected host,
    * so an offline flag cannot change the match length or the dev tools.
    */
-  private isCurrentHost(player: Player | undefined): boolean {
+  protected isCurrentHost(player: Player | undefined): boolean {
     if (!player?.isHost || !player.isConnected) return false;
     let connectedHosts = 0;
     this.state.players.forEach((candidate) => {
@@ -843,6 +1044,7 @@ export class LobbyRoom extends Room {
   }
 
   async onLeave(client: Client, code?: number) {
+    this.messageRateLimiter.forget(client.sessionId);
     if (this.matchOver) {
       // Game over keeps the seat until return_to_lobby, but the socket is gone.
       // A grace window is not started. The transition drops the seat.
@@ -854,6 +1056,7 @@ export class LobbyRoom extends Room {
       this.ensureConnectedHost();
       this.state.hostPlayerId = this.connectedHostSessionId();
       this.syncReadyCounts();
+      this.keepMatchLock();
       return;
     }
     const player = this.state.players.get(client.sessionId);
@@ -897,26 +1100,22 @@ export class LobbyRoom extends Room {
     }
 
     this.ensureConnectedHost();
+    this.keepMatchLock();
+    this.onSeatConnectionChanged();
 
     if (code === CloseCode.CONSENTED) {
       console.log(client.sessionId, "consented leave.");
       // Save stats to cache
-      this.disconnectedPlayersCache.set(player.name.toLowerCase(), {
-        score: player.score,
-        drinks: player.drinks,
-        cards: cardsArray,
-        cardAcquiredAt,
-        cardEarnedRounds,
-        activeEffects: player.activeEffects || "{}"
-      });
+      this.rememberDisconnectedPlayer(player, cardsArray, cardAcquiredAt, cardEarnedRounds);
       this.removePlayer(client.sessionId);
     } else {
       // Hold the seat for the whole grace window, including the moment before
       // Colyseus records the reconnection reservation.
       this.graceSessionIds.add(client.sessionId);
-      console.log(client.sessionId, "abnormal leave! Waiting 120s...");
+      const graceSeconds = this.reconnectGraceSeconds();
+      console.log(client.sessionId, `abnormal leave! Waiting ${graceSeconds}s...`);
       try {
-        await this.allowReconnection(client, RECONNECT_GRACE_SECONDS);
+        await this.allowReconnection(client, graceSeconds);
         console.log(client.sessionId, "successfully reconnected!");
         player.isConnected = true;
         this.pushRejoinedGameState(client.sessionId);
@@ -930,19 +1129,46 @@ export class LobbyRoom extends Room {
           console.log(client.sessionId, "reconnection cancelled.");
         } else {
           console.log(client.sessionId, "grace period expired!");
-          this.disconnectedPlayersCache.set(player.name.toLowerCase(), {
-            score: player.score,
-            drinks: player.drinks,
-            cards: cardsArray,
-            cardAcquiredAt,
-            cardEarnedRounds,
-            activeEffects: player.activeEffects || "{}"
-          });
+          this.rememberDisconnectedPlayer(player, cardsArray, cardAcquiredAt, cardEarnedRounds);
           this.removePlayer(client.sessionId);
         }
       } finally {
         this.graceSessionIds.delete(client.sessionId);
       }
+    }
+    this.keepMatchLock();
+    this.onSeatConnectionChanged();
+  }
+
+  /**
+   * Called after a disconnect, reconnect, consented leave, or expired grace.
+   * Party rooms ignore this. Online rooms re-check the in-match player floor.
+   */
+  protected onSeatConnectionChanged(): void {}
+
+  /**
+   * Drop reconnect-grace reservation for a session that a newer join replaced.
+   * The seat is already gone, so the old onLeave must not cache or delete the
+   * replacement player.
+   */
+  private dropReplacedSeatReservation(sessionId: string): void {
+    this.graceSessionIds.delete(sessionId);
+    this.cancelPendingReconnections(new Set([sessionId]));
+  }
+
+  /** Online rooms never keep two `state.players` entries for the same userId. */
+  private dropDuplicateOnlineUserSeats(keepSessionId: string, userId: string): void {
+    if (!this.isOnlineRoom() || !userId) return;
+    const staleIds: string[] = [];
+    this.state.players.forEach((seated, sessionId) => {
+      if (sessionId !== keepSessionId && seated.userId === userId) staleIds.push(sessionId);
+    });
+    for (const staleId of staleIds) {
+      this.joinOrder.delete(staleId);
+      this.clearPendingDiscardTimer(staleId);
+      this.cardAcquiredAt.delete(staleId);
+      this.state.players.delete(staleId);
+      this.dropReplacedSeatReservation(staleId);
     }
   }
 
@@ -1179,7 +1405,15 @@ export class LobbyRoom extends Room {
     }
   }
 
+  /**
+   * Called just before a seat is deleted. Online rooms mark `leftEarly` here
+   * so a consented leave, AFK kick, or expired reconnect grace is recorded.
+   */
+  protected onPlayerRemoved(_sessionId: string, _player: Player): void {}
+
   private removePlayer(sessionId: string) {
+    const leaving = this.state.players.get(sessionId);
+    if (leaving) this.onPlayerRemoved(sessionId, leaving);
     this.joinOrder.delete(sessionId);
     this.clearPendingDiscardTimer(sessionId);
     this.cardAcquiredAt.delete(sessionId);
@@ -1224,7 +1458,12 @@ export class LobbyRoom extends Room {
     // The lobby start patch still has everyone ready. Do not spin the wheel from that tick.
     if (this.lobbyStartPatch) return;
     if (this.matchOver) return;
-    if (this.clients.length < 1) return;
+    if (this.clients.length < 1) {
+      if (this.isOnlineRoom() && this.state.phase === "lobby") {
+        this.evaluateOnlineReadyUp();
+      }
+      return;
+    }
     let allReady = true;
 
     if (this.state.phase === "wheel" || this.state.phase === "resolution") {
@@ -1256,39 +1495,24 @@ export class LobbyRoom extends Room {
       if (connectedCount === 0) allReady = false;
     }
 
+    if (this.isOnlineRoom() && this.state.phase === "lobby") {
+      this.evaluateOnlineReadyUp();
+      return;
+    }
+
     if (allReady) {
       if (this.state.phase === "lobby") {
-        if (!hasEnoughConnectedPlayers(this.state.players)) {
+        if (!this.hasEnoughPlayersToStart()) {
           return;
         }
-        // The lobby screen paints these indicators until its navigation effect
-        // runs. Clearing isReady in the same patch flashes every one yellow.
-        // Send the phase change while everyone is still ready, then clear for
-        // the chart ready check. Restart the patch interval so that clear
-        // cannot go out on a tick that is already due.
-        this.lobbyStartPatch = true;
-        try {
-          this.state.phase = "chart";
-          this.state.isBettingRound = this.roundIsBetting(upcomingRoundNumber(this.state.roundCount));
-          this.state.wheelLanded = false;
-          this.broadcastPatch();
-        } finally {
-          this.lobbyStartPatch = false;
-        }
-        this.clearReadyFlags();
-        // setInterval does not fire early, but the current one may already be due.
-        // Restarting it keeps the ready clear off the phase-change packet.
-        const patchRate = this.patchRate;
-        if (typeof patchRate === "number" && patchRate > 0) {
-          this.patchRate = patchRate;
-        }
+        this.beginMatchFromLobby();
       } else if (this.state.phase === "chart") {
         // No timer and no host override. A card play in flight keeps the Wild Card window.
         // roundCount does not change here. The round this spin plays is roundCount + 1.
         // A betting round (a positive multiple of 5, including a final one, or a
         // round queued by dev_force_betting) forces Battle Royale and locks wagers
         // when the wheel starts.
-        if (this.isCardLocked || !hasEnoughConnectedPlayers(this.state.players)) {
+        if (this.isCardLocked || !this.hasEnoughPlayersToStart()) {
           return;
         }
         this.startWheelPhase();
@@ -1433,8 +1657,9 @@ export class LobbyRoom extends Room {
    * GameOverEvent. The room stays open on the same code so the host can send
    * `return_to_lobby`. Nothing here calls `disconnect()` or `client.leave()`.
    * The code is released when the room actually disposes.
+   * Online rooms also call this for an early end.
    */
-  private endMatch(): void {
+  protected endMatch(): void {
     if (this.matchOver) return;
     // The podium snapshot keeps one connected host. Later leaves during
     // gameover mark the seat disconnected and promote a connected host.
@@ -1473,6 +1698,7 @@ export class LobbyRoom extends Room {
       this.patchRate = patchRate;
     }
     this.matchOver = false;
+    this.onMatchStartCancelled();
     console.log("[Lobby] Returned to the waiting lobby.");
   }
 
@@ -1543,6 +1769,7 @@ export class LobbyRoom extends Room {
     this.disconnectedPlayersCache.clear();
     this.cardAcquiredAt.clear();
     this.nextAcquiredAt = 1;
+    this.resetPlayedCategories();
 
     this.state.currentGameType = "";
     this.state.currentCategory = "";
@@ -1559,6 +1786,7 @@ export class LobbyRoom extends Room {
     this.state.bettingPot = 0;
     this.state.bettingRefunded = false;
     this.state.wheelLanded = false;
+    this.state.endedEarly = false;
 
     this.state.players.forEach((player) => {
       player.score = 0;
@@ -1649,44 +1877,68 @@ export class LobbyRoom extends Room {
     }
   }
 
+  private resetPlayedCategories(): void {
+    this.playedCategories.clear();
+    this.lastPlayedCategory = null;
+  }
+
+  /**
+   * Record the category that is about to be played. Called from countdown and
+   * play so a Respin or Wild Card skip does not burn the unused spin.
+   */
+  private markCurrentCategoryPlayed(): void {
+    const category = this.state.currentCategory;
+    if (!category) return;
+    this.playedCategories.add(category);
+    this.lastPlayedCategory = category;
+  }
+
+  /**
+   * Unplayed mini-games for this spin. After every category has been played,
+   * the pool refills except for `lastPlayedCategory` so round 12 cannot repeat
+   * on round 13. A Respin drops the just-spun category when another option remains.
+   * Respin calls this while `phase` is still `wheel` and `currentCategory` is set.
+   */
+  private pickWheelCategory(): string {
+    const pendingCategory = this.state.currentCategory;
+    const isRespin = pendingCategory !== "" && this.state.phase === "wheel";
+
+    let remaining = CATEGORIES.filter((category) => !this.playedCategories.has(category));
+    if (remaining.length === 0) {
+      this.playedCategories.clear();
+      remaining = CATEGORIES.filter((category) => category !== this.lastPlayedCategory);
+      if (remaining.length === 0) remaining = [...CATEGORIES];
+    } else if (this.lastPlayedCategory && !this.playedCategories.has(this.lastPlayedCategory)) {
+      // Refill clears the set before the new round starts. Keep the previous
+      // round out of a Respin until that new category is marked played.
+      const withoutLast = remaining.filter((category) => category !== this.lastPlayedCategory);
+      if (withoutLast.length > 0) remaining = withoutLast;
+    }
+
+    if (isRespin) {
+      const withoutSpun = remaining.filter((category) => category !== pendingCategory);
+      if (withoutSpun.length > 0) remaining = withoutSpun;
+    }
+
+    return remaining[Math.floor(Math.random() * remaining.length)];
+  }
+
   startWheelPhase(): boolean {
     if (this.matchOver) return false;
     const contestantIds = connectedPlayerIds(this.state.players);
-    if (!hasEnoughConnectedPlayers(this.state.players)) {
+    if (!this.hasEnoughPlayersToStart()) {
       return false;
     }
 
-    let gameType = GAME_TYPES[Math.floor(Math.random() * GAME_TYPES.length)];
-    const category = CATEGORIES[Math.floor(Math.random() * CATEGORIES.length)];
     const betting = this.roundWillBeBetting();
-
-    // Enforce Category Restrictions
-    if (category === "Rock Paper Scissors" || category === "Simon Says" || category === "Perfection") {
-      if (gameType === "2v2") gameType = "1v1";
-    } else if (category === "Hot Potato" && gameType === "2v2") {
-      gameType = "1v1"; // Fallback from 2v2 for Hot Potato
+    // 2v2 is a 50/50 draw only when exactly 4 players are connected. Every other
+    // roster size stays Battle Royale. Non-2v2 games fall back to BR.
+    let drawnType = "BR";
+    if (!betting && contestantIds.length === 4) {
+      drawnType = GAME_TYPES[Math.floor(Math.random() * GAME_TYPES.length)];
     }
-
-    // A betting round always plays Battle Royale, whoever the wheel drew.
-    if (betting) gameType = "BR";
-
-    for (let i = contestantIds.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [contestantIds[i], contestantIds[j]] = [contestantIds[j], contestantIds[i]];
-    }
-
-    let requiredPlayers = contestantIds.length;
-    if (gameType === "1v1") requiredPlayers = 2;
-    if (gameType === "2v2") requiredPlayers = 4;
-
-    // Not enough connected contestants for the drawn mode. Never start a 1-player BR.
-    if (requiredPlayers > contestantIds.length) {
-      if (!hasEnoughConnectedPlayers(this.state.players, contestantIds)) {
-        return false;
-      }
-      gameType = "1v1";
-      requiredPlayers = 2;
-    }
+    const category = this.pickWheelCategory();
+    const gameType = this.resolveGameType(drawnType, category, contestantIds.length, betting);
 
     // Chart readiness must not carry into the post-wheel Ready to Play step.
     // A Wild Card or Respin lock stays until its own timer clears it.
@@ -1714,7 +1966,7 @@ export class LobbyRoom extends Room {
     }
 
     this.state.selectedPlayers.clear();
-    contestantIds.slice(0, requiredPlayers).forEach(id => this.state.selectedPlayers.push(id));
+    this.pickWheelContestants(contestantIds, contestantIds.length).forEach(id => this.state.selectedPlayers.push(id));
     this.lockBettingStakes();
     this.state.wheelLanded = true;
 
@@ -1723,25 +1975,74 @@ export class LobbyRoom extends Room {
       category: this.state.currentCategory,
       selectedPlayers: this.state.selectedPlayers.toArray()
     });
+    this.onWheelContestantsChosen();
     return true;
   }
 
-  forceWheelPhase(type: string, category: string, selectedPlayerIds: string[], devOverride = false): boolean {
-    if (this.matchOver) return false;
-    // A betting round's wheel and Wild Card ignore a requested 1v1 or 2v2 and play everyone.
-    // The host dev menu passes devOverride so the requested type and roster are kept.
-    const betting = this.roundWillBeBetting() && !devOverride;
-    let contestantIds = connectedPlayerIds(
-      this.state.players,
-      betting ? undefined : selectedPlayerIds,
-    );
-    if (devOverride && contestantIds.length === 0) {
-      contestantIds = connectedPlayerIds(this.state.players);
+  /**
+   * Shuffle contestants, then take the first `requiredPlayers`.
+   * Everyone connected currently plays, so the shuffle randomizes 2v2 teams.
+   */
+  protected pickWheelContestants(contestantIds: string[], requiredPlayers: number): string[] {
+    const ids = [...contestantIds];
+    for (let i = ids.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [ids[i], ids[j]] = [ids[j], ids[i]];
     }
-    const minPlayers = devOverride ? 1 : MIN_CONNECTED_PLAYERS;
+    return ids.slice(0, requiredPlayers);
+  }
+
+  /** Called after a wheel commits contestants. Online rooms record fair turns here. */
+  protected onWheelContestantsChosen(): void {}
+
+  /**
+   * Stop a live mini-game and return an unsettled betting pot before an early end.
+   * Party rooms do not call this.
+   */
+  protected prepareEarlyMatchEnd(): void {
+    if (this.gameLoopInterval) {
+      clearInterval(this.gameLoopInterval);
+      this.gameLoopInterval = null;
+    }
+    this.activeGame = null;
+    this.isCardLocked = false;
+    if (this.bettingLocked && !this.bettingSettled) {
+      this.refundTrackedStakes("unresolved");
+    }
+    this.bettingLocked = false;
+    this.bettingSettled = false;
+    this.bettingPlayerIds = [];
+    this.bettingStakes.clear();
+    this.clearShieldHolds();
+  }
+
+  /**
+   * Incoming "1v1" from older clients, the dev menu, or a Wild Card becomes BR.
+   * "2v2" stays only with exactly 4 connected players on a game that supports teams.
+   */
+  private resolveGameType(requested: unknown, category: string, connectedCount: number, betting: boolean): string {
+    if (betting) return "BR";
+    if (
+      requested === "2v2"
+      && connectedCount === 4
+      && !NON_2V2_CATEGORIES.includes(category)
+    ) {
+      return "2v2";
+    }
+    return "BR";
+  }
+
+  forceWheelPhase(type: string, category: string, _selectedPlayerIds: string[], devOverride = false): boolean {
+    if (this.matchOver) return false;
+    // Partial rosters are ignored. Every connected player plays.
+    const betting = this.roundWillBeBetting();
+    const contestantIds = connectedPlayerIds(this.state.players);
+    const minPlayers = devOverride ? 1 : this.minConnectedPlayers;
     if (contestantIds.length < minPlayers) {
       return false;
     }
+
+    const gameType = this.resolveGameType(type, category, contestantIds.length, betting);
 
     // A Wild Card or dev spin also opens a fresh Ready to Play step.
     // The card lock stays until its own timer clears it.
@@ -1749,7 +2050,7 @@ export class LobbyRoom extends Room {
     this.clearDrinkChains();
     this.clearShieldHolds();
     this.state.phase = "wheel";
-    this.state.currentGameType = betting ? "BR" : type;
+    this.state.currentGameType = gameType;
     this.state.currentCategory = category;
 
     // Refund any active Turbo cards if category is excluded
@@ -1769,7 +2070,10 @@ export class LobbyRoom extends Room {
     }
 
     this.state.selectedPlayers.clear();
-    contestantIds.forEach(id => this.state.selectedPlayers.push(id));
+    const roster = gameType === "2v2"
+      ? this.pickWheelContestants(contestantIds, contestantIds.length)
+      : contestantIds;
+    roster.forEach(id => this.state.selectedPlayers.push(id));
     this.lockBettingStakes();
     this.state.wheelLanded = true;
 
@@ -1778,13 +2082,15 @@ export class LobbyRoom extends Room {
       category: this.state.currentCategory,
       selectedPlayers: this.state.selectedPlayers.toArray()
     });
+    this.onWheelContestantsChosen();
     return true;
   }
 
   startCountdownPhase() {
+    this.markCurrentCategoryPlayed();
     this.isCardLocked = false;
     this.state.phase = "countdown";
-    this.state.timer = 5;
+    this.state.timer = countdownPhaseSeconds();
 
     this.gameLoopInterval = setInterval(() => {
       this.state.timer--;
@@ -1794,12 +2100,13 @@ export class LobbyRoom extends Room {
           this.startPlayingPhase();
         }
       }
-    }, 1000);
+    }, gameTickMs());
   }
 
   startPlayingPhase() {
+    this.markCurrentCategoryPlayed();
     this.state.phase = "playing";
-    this.state.timer = 20;
+    this.state.timer = defaultPlayingTimerSeconds();
 
     // Reset player gameData to prevent stale state propagation from previous rounds
     this.state.players.forEach(p => {
@@ -1812,7 +2119,7 @@ export class LobbyRoom extends Room {
         break;
       case "Math Problem":
         this.activeGame = new MathProblem();
-        this.state.timer = 35; // Generous time for solving math problems
+        this.state.timer = playingTimerSecondsForCategory("Math Problem");
         break;
       case "Hot Potato":
         this.activeGame = new HotPotato();
@@ -1822,35 +2129,36 @@ export class LobbyRoom extends Room {
         break;
       case "Trivia":
         this.activeGame = new Trivia();
-        this.state.timer = 60; // 5 questions
-        break;
-      case "Rock Paper Scissors":
-        this.activeGame = new RockPaperScissors();
-        this.state.timer = 60; // Max duration, usually ends earlier via logic
+        this.state.timer = playingTimerSecondsForCategory("Trivia");
         break;
       case "Cyclone":
         this.activeGame = new Cyclone();
-        this.state.timer = 30; // Max time to hit stop
+        this.state.timer = playingTimerSecondsForCategory("Cyclone");
         break;
       case "Balloon Inflate":
         this.activeGame = new BalloonInflate();
-        this.state.timer = 30; // Race to pop balloon
+        this.state.timer = playingTimerSecondsForCategory("Balloon Inflate");
         break;
       case "Simon Says":
         this.activeGame = new SimonSays();
-        this.state.timer = 5; // Simon Says controls its own timing loop internally
+        this.state.timer = playingTimerSecondsForCategory("Simon Says");
         break;
       case "Scrabble":
         this.activeGame = new Scrabble();
-        this.state.timer = 45; // Generous time for forming words
+        this.state.timer = playingTimerSecondsForCategory("Scrabble");
         break;
       case "Screen Painting":
         this.activeGame = new ScreenPainting();
-        this.state.timer = 25; // Race against time
+        this.state.timer = playingTimerSecondsForCategory("Screen Painting");
         break;
       case "Perfection":
         this.activeGame = new Perfection();
-        this.state.timer = 40; // Race against time
+        this.state.timer = playingTimerSecondsForCategory("Perfection");
+        break;
+      case "Stake Your Claim":
+        this.activeGame = new StakeYourClaim();
+        // Intro, the 10s pick window, and reveal own the clock. Hold it off the 20s default.
+        this.state.timer = playingTimerSecondsForCategory("Stake Your Claim");
         break;
       default:
         this.activeGame = new TappingRace();
@@ -1878,9 +2186,9 @@ export class LobbyRoom extends Room {
             this.activeGame = null;
             this.startResolutionPhase();
           }
-        }, 3000);
+        }, postGameWaitMs());
       }
-    }, 1000);
+    }, gameTickMs());
   }
 
   /**
@@ -1890,7 +2198,7 @@ export class LobbyRoom extends Room {
    */
   applyActiveGameResult() {
     if (!this.activeGame) return;
-    const result = this.activeGame.onEnd(this.state);
+    const result = apply2v2WinnerSafetyNet(this.state, this.activeGame.onEnd(this.state));
     if (this.roundWillBeBetting()) {
       this.state.isBettingRound = true;
       if (!this.bettingLocked) this.lockBettingStakes();
@@ -1910,8 +2218,8 @@ export class LobbyRoom extends Room {
     this.state.isBettingRound = this.roundIsBetting(this.state.roundCount);
 
     // Double Points adds another +3 on top of the standard +3.
-    // A settled betting round already replaced that +3 with the pot, so it
-    // does not add a further +3. An unsettled resolution still doubles.
+    // A settled betting round already doubled the pot share at settlement, so
+    // it does not add a further +3. An unsettled resolution still doubles.
     if (!this.bettingSettled) {
       applyDoublePoints(this.state);
     }
@@ -2013,22 +2321,26 @@ export class LobbyRoom extends Room {
     // for no-action or an abort, and that path still returns each seat its
     // own stake.
     const shares = splitPot(placements, this.state.bettingPot);
-    this.applyBettingDrinks(placements, resolved);
+    this.applyBettingDrinks(placements);
 
     const payouts: BettingPayoutView[] = [];
     for (const share of shares) {
       const player = this.state.players.get(share.playerId);
       if (!player) continue;
       const wager = this.bettingStakes.get(share.playerId) ?? player.betWager;
-      player.score += share.payout;
-      player.betPayout = share.payout;
-      player.betNet = share.payout - wager;
+      // Real payouts only. Double Points doubles a positive splitPot share
+      // here, while activeEffects is still set. Resolution later clears the
+      // card the same way a non-betting round does, and skips the flat +3.
+      const payout = bettingPayoutWithDoublePoints(share.payout, player.activeEffects);
+      player.score += payout;
+      player.betPayout = payout;
+      player.betNet = payout - wager;
       player.betRank = share.rank;
       payouts.push({
         playerId: share.playerId,
         name: player.name,
         wager,
-        payout: share.payout,
+        payout,
         net: player.betNet,
         rank: share.rank,
       });
@@ -2039,14 +2351,9 @@ export class LobbyRoom extends Room {
 
   /**
    * Battle Royale drinks: everyone tied for the top placement is 1st and does
-   * not drink. Rock Paper Scissors keeps the game's own loser list. A full
-   * free-for-all RPS format is still an open product question.
+   * not drink.
    */
-  private applyBettingDrinks(placements: Placement[], resolved: GameResult): void {
-    if (this.state.currentCategory === "Rock Paper Scissors") {
-      applyDrinks(this.state, resolved);
-      return;
-    }
+  private applyBettingDrinks(placements: Placement[]): void {
     let top = Number.NEGATIVE_INFINITY;
     for (const placement of placements) {
       if (placement.standing > top) top = placement.standing;

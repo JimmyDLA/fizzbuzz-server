@@ -496,7 +496,7 @@ describe("round counter", { concurrency: 1 }, () => {
       emit(room, "use_card", clients[2], {
         cardId: "WILD CARD",
         category: "Trivia",
-        type: "1v1",
+        type: "BR",
         selectedPlayers: ["ada", "bea"],
       });
       timers.flush();
@@ -511,19 +511,16 @@ describe("round counter", { concurrency: 1 }, () => {
   });
 
   it("replays an aborted round at the same number", async () => {
-    const { room, clients, broadcasts } = seat(["ada", "bea", "cal"]);
+    const { room, clients, broadcasts } = seat(["ada", "bea", "cal", "dee"]);
     enterChart(room, clients);
     playRounds(room, clients, 1);
     assert.equal(room.state.phase, "chart");
     assert.equal(room.state.roundCount, 1);
-    spin(room, clients);
+    assert.equal(room.forceWheelPhase("2v2", "Tapping Race", ["ada", "bea", "cal", "dee"]), true);
+    assert.equal(room.state.currentGameType, "2v2");
     assert.equal(room.state.roundCount, 1);
 
     room.state.phase = "playing";
-    room.state.currentGameType = "1v1";
-    if (!room.state.selectedPlayers.includes("bea")) {
-      room.state.selectedPlayers.push("bea");
-    }
     await room.onLeave(clients[1] as unknown as Client, CloseCode.CONSENTED);
 
     assert.equal(room.state.phase, "chart");
@@ -531,8 +528,9 @@ describe("round counter", { concurrency: 1 }, () => {
     assert.equal(room.state.totalRounds, 10);
     assert.equal(spins(broadcasts).length, 2);
 
-    spin(room, [clients[0], clients[2]]);
+    spin(room, [clients[0], clients[2], clients[3]]);
     assert.equal(room.state.phase, "wheel");
+    assert.equal(room.state.currentGameType, "BR");
     assert.equal(room.state.roundCount, 1);
     assert.equal(spins(broadcasts).length, 3);
   });
@@ -732,7 +730,7 @@ describe("podium", { concurrency: 1 }, () => {
     ready(room, clients[0]);
     ready(room, clients[1]);
     emit(room, "dev_start_wheel", clients[0], {
-      type: "1v1",
+      type: "BR",
       category: "Trivia",
       selectedPlayers: ["ada", "bea"],
     });

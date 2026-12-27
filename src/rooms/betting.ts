@@ -3,7 +3,8 @@ import { GameResult } from "../games/IMiniGame";
 /**
  * Every 5th round is a betting round. Points are the coins.
  * The wheel still picks the mini-game, and the mode is Battle Royale.
- * The pot payout replaces the normal +3. Drinks still come from the game result.
+ * The pot payout replaces the normal +3 and uses the Top-Heavy Poker Split.
+ * Drinks still come from the game result.
  */
 
 export const BETTING_STAKE = 3;
@@ -81,10 +82,27 @@ export interface PayoutShare {
  * `applyNoActionRound` has already turned an all-zero `actionScores` report
  * into this shape (Lumber Cut with no finished cut, Turbo on a blank board).
  * A game that already reports no winners (a zero board, a Simon Says round-0
- * timeout, an RPS tie) refunds the same way. Drinks still apply.
+ * timeout) refunds the same way. Drinks still apply.
  */
 export function isNoActionResult(result: GameResult): boolean {
   return result.winners.length === 0;
+}
+
+/**
+ * Double Points on a real betting payout doubles a positive pot share.
+ * Call this only when `reason === "payout"`. Refunds (`no-action`, `aborted`,
+ * `unresolved`) return the stake unchanged. A 0 share stays 0, and a missing
+ * or corrupt `activeEffects` string leaves the base share as-is.
+ */
+export function bettingPayoutWithDoublePoints(basePayout: number, activeEffects: string): number {
+  if (!(basePayout > 0) || !activeEffects) return basePayout;
+  try {
+    const fx = JSON.parse(activeEffects) as { doublePoints?: unknown };
+    if (fx && fx.doublePoints) return basePayout * 2;
+  } catch {
+    // Corrupt effects leave the base share unchanged.
+  }
+  return basePayout;
 }
 
 interface LeaderboardRow {
@@ -142,9 +160,9 @@ function placementRows(lastGameResult: string): LeaderboardRow[] | null {
       timeline?: unknown;
     };
     if (!parsed) return null;
-    // Tapping, Cyclone, Lumber, Balloon, Simon, Scrabble, Screen Painting, and
-    // Perfection report scoreValue on leaderboard. Math and Trivia report it
-    // on timeline. Hot Potato and Rock Paper Scissors have no scoreValue.
+    // Tapping, Cyclone, Lumber, Balloon, Simon, Scrabble, Screen Painting,
+    // Perfection, and Stake Your Claim report scoreValue on leaderboard.
+    // Math and Trivia report it on timeline. Hot Potato has no scoreValue.
     for (const key of ["leaderboard", "timeline"] as const) {
       const rows = parsed[key];
       if (!Array.isArray(rows)) continue;
@@ -177,20 +195,38 @@ function lcm(a: number, b: number): number {
 }
 
 /**
- * Pot split. Place weight is n² for 1st down to 1² for last. Tied players
- * each take the average of the squared weights of the places they occupy, as
- * an exact fraction. Omit `stakes` to give every player a stake of 1, which
+ * Top-Heavy Poker Split percentages for `n` ranked seats, 1st through last.
+ * Paid places depend on table size; every later rank is 0:
+ * 1 → 100; 2 → 100/0; 3 → 75/25/0; 4 → 70/30/0/0; 5+ → 60/27/13 and 0 after 3rd.
+ */
+export function placeWeights(n: number): number[] {
+  if (!Number.isInteger(n) || n <= 0) return [];
+  if (n === 1) return [100];
+  if (n === 2) return [100, 0];
+  if (n === 3) return [75, 25, 0];
+  if (n === 4) return [70, 30, 0, 0];
+  const weights = Array.from({ length: n }, () => 0);
+  weights[0] = 60;
+  weights[1] = 27;
+  weights[2] = 13;
+  return weights;
+}
+
+/**
+ * Pot split. Place weight is the Top-Heavy Poker Split for this table size.
+ * Tied players each take the average of the weights of the places they occupy,
+ * as an exact fraction. Omit `stakes` to give every player a stake of 1, which
  * is the plain-rank split a betting round uses: every seat is paid by rank,
  * including a wager of 0. The pot itself is still the sum of the locked
  * stakes, min(3, score) each.
- * Exact share is pot × (stake × weight) / Σ(stake × weight). A stake of 0
- * has weight 0 and is paid 0. Each share is floored. Leftover points go out
- * by simple largest remainder: the biggest remainder first, a better place
- * wins a remainder tie, and earliest input order breaks a tie on the same
- * place. Squared weights keep a better place from receiving less than a worse
- * place when stakes are equal. Tied players then differ by at most one coin.
- * A worse place who staked more may still receive more than a better place.
- * The shares of a positive-weight split add up to `pot`.
+ * Exact share is pot × (stake × weight) / Σ(stake × weight). A stake of 0 or
+ * a 0% place has scaled weight 0 and is paid 0. Each share is floored.
+ * Leftover points go out by simple largest remainder among positive-weight
+ * members only: the biggest remainder first, a better place wins a remainder
+ * tie, and earliest input order breaks a tie on the same place. A 0% rank
+ * never receives a leftover coin. Tied players then differ by at most one
+ * coin. A worse place who staked more may still receive more than a better
+ * place. The shares of a positive-weight split add up to `pot`.
  */
 export function splitPot(
   placements: readonly Placement[],
@@ -217,7 +253,7 @@ export function splitPot(
     playerId: string;
     rank: number;
     stake: number;
-    /** Average squared place-weight, in lowest terms. */
+    /** Average Top-Heavy place-weight, in lowest terms. */
     weightNum: number;
     weightDen: number;
     order: number;
@@ -225,6 +261,7 @@ export function splitPot(
     remainder: number;
   }
 
+  const weights = placeWeights(n);
   const groups: Member[][] = [];
   let index = 0;
   while (index < ordered.length) {
@@ -235,7 +272,7 @@ export function splitPot(
     const groupSize = end - index;
     let weightSum = 0;
     for (let offset = 0; offset < groupSize; offset += 1) {
-      weightSum += (n - (rank + offset) + 1) ** 2;
+      weightSum += weights[rank + offset - 1] ?? 0;
     }
     const divisor = gcd(weightSum, groupSize);
     const weightNum = weightSum / divisor;
@@ -279,7 +316,9 @@ export function splitPot(
   let leftover = safePot - members.reduce((sum, member) => sum + member.floor, 0);
   const extra = new Map<string, number>();
   const byRemainder = members
-    .filter((member) => member.stake > 0)
+    .map((member, memberIndex) => ({ member, scaled: scaledWeight[memberIndex] }))
+    .filter((entry) => entry.scaled > 0)
+    .map((entry) => entry.member)
     .sort((a, b) => {
       if (a.remainder !== b.remainder) return b.remainder - a.remainder;
       if (a.rank !== b.rank) return a.rank - b.rank;

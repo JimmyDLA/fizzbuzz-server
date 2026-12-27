@@ -193,9 +193,9 @@ describe("dev force betting", { concurrency: 1 }, () => {
       settleTapping(room, taps);
       settleTapping(natural.room, taps);
       assert.deepEqual(bettingSnapshot(room, ids), bettingSnapshot(natural.room, ids));
-      assert.equal(room.state.players.get("ada")?.score, 12);
+      assert.equal(room.state.players.get("ada")?.score, 13);
       assert.equal(room.state.players.get("bea")?.score, 8);
-      assert.equal(room.state.players.get("cal")?.score, 7);
+      assert.equal(room.state.players.get("cal")?.score, 6);
       assert.equal(room.state.players.get("ada")?.drinks, 0);
       assert.equal(room.state.players.get("bea")?.drinks, 1);
       assert.equal(room.state.players.get("cal")?.drinks, 1);
@@ -210,7 +210,7 @@ describe("dev force betting", { concurrency: 1 }, () => {
       room.startResolutionPhase();
       assert.equal(room.state.roundCount, 1);
       assert.equal(room.state.isBettingRound, true);
-      assert.equal(room.state.players.get("ada")?.score, 12, "resolution does not add the normal +3");
+      assert.equal(room.state.players.get("ada")?.score, 13, "resolution does not add the normal +3");
       finishResolution(room);
       assert.equal(room.state.phase, "chart");
       assert.equal(room.state.isBettingRound, false, "round 2 is not a betting round");
@@ -242,7 +242,7 @@ describe("dev force betting", { concurrency: 1 }, () => {
       const forced = chart(["ada", "bea", "cal"]);
       emit(forced.room, "dev_force_betting", "ada");
       emit(forced.room, "dev_start_wheel", "ada", {
-        type: "1v1",
+        type: "BR",
         category: "Trivia",
         selectedPlayers: ["ada", "bea"],
       });
@@ -258,7 +258,7 @@ describe("dev force betting", { concurrency: 1 }, () => {
 
       const wheel = chart(["ada", "bea", "cal"]);
       emit(wheel.room, "dev_force_betting", "ada");
-      assert.equal(wheel.room.forceWheelPhase("1v1", "Scrabble", ["ada", "bea"]), true);
+      assert.equal(wheel.room.forceWheelPhase("BR", "Scrabble", ["ada", "bea"]), true);
       assert.equal(wheel.room.state.currentGameType, "BR");
       assert.equal(wheel.room.state.currentCategory, "Scrabble");
       assert.deepEqual(wheel.room.state.selectedPlayers.toArray().slice().sort(), ["ada", "bea", "cal"]);

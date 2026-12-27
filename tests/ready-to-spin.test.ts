@@ -461,7 +461,7 @@ describe("ready to spin", { concurrency: 1 }, () => {
     try {
       const { room, broadcasts, clients } = chartRoom(["ada", "bea"]);
       emit(room, "dev_start_wheel", clients[0], {
-        type: "1v1",
+        type: "BR",
         category: "Trivia",
         selectedPlayers: ["ada", "bea"],
       });
@@ -474,7 +474,7 @@ describe("ready to spin", { concurrency: 1 }, () => {
       process.env.NODE_ENV = "production";
       process.env[DEV_TOOLS_ENV] = "1";
       emit(room, "dev_start_wheel", clients[0], {
-        type: "1v1",
+        type: "BR",
         category: "Trivia",
         selectedPlayers: ["ada", "bea"],
       });
@@ -532,7 +532,7 @@ describe("ready to spin", { concurrency: 1 }, () => {
       bea.isHost = true;
       emit(room, "dev_award_card", clients[0], { cardId: "WILD CARD" });
       emit(room, "dev_start_wheel", clients[0], {
-        type: "1v1",
+        type: "BR",
         category: "Trivia",
         selectedPlayers: ["ada", "bea"],
       });
@@ -543,7 +543,7 @@ describe("ready to spin", { concurrency: 1 }, () => {
       bea.isHost = false;
       emit(room, "dev_award_card", clients[1], { cardId: "SHIELD" });
       emit(room, "dev_start_wheel", clients[1], {
-        type: "1v1",
+        type: "BR",
         category: "Trivia",
         selectedPlayers: ["ada", "bea"],
       });
@@ -559,7 +559,7 @@ describe("ready to spin", { concurrency: 1 }, () => {
       emit(room, "dev_award_card", clients[0], { cardId: "SHIELD" });
       assert.equal(ada.cards.length, 1);
       emit(room, "dev_start_wheel", clients[1], {
-        type: "1v1",
+        type: "BR",
         category: "Trivia",
         selectedPlayers: ["bea", "cal"],
       });
@@ -583,7 +583,7 @@ describe("ready to spin", { concurrency: 1 }, () => {
     try {
       const { room, broadcasts, clients } = chartRoom(["ada", "bea"]);
       emit(room, "dev_start_wheel", clients[1], {
-        type: "1v1",
+        type: "BR",
         category: "Trivia",
         selectedPlayers: ["ada", "bea"],
       });
@@ -591,13 +591,13 @@ describe("ready to spin", { concurrency: 1 }, () => {
       assert.equal(spinEvents(broadcasts).length, 0);
 
       emit(room, "dev_start_wheel", clients[0], {
-        type: "1v1",
+        type: "BR",
         category: "Trivia",
         selectedPlayers: ["ada", "bea"],
       });
       assert.equal(room.state.phase, "wheel");
       assert.equal(room.state.currentCategory, "Trivia");
-      assert.equal(room.state.currentGameType, "1v1");
+      assert.equal(room.state.currentGameType, "BR");
       assert.equal(room.state.timer, 0);
       assert.equal(room.state.readyCount, 0);
       assert.equal(room.state.players.get("ada")?.isReady, false);
@@ -617,7 +617,7 @@ describe("ready to spin", { concurrency: 1 }, () => {
     try {
       playWildCard(room, clients[0], {
         category: "Scrabble",
-        type: "1v1",
+        type: "BR",
         selectedPlayers: ["ada", "bea"],
       });
       assert.equal(room.state.players.get("ada")?.cards.indexOf("WILD CARD"), -1);
@@ -635,19 +635,19 @@ describe("ready to spin", { concurrency: 1 }, () => {
       timers.flush();
       assert.equal(room.state.phase, "wheel");
       assert.equal(room.state.currentCategory, "Scrabble");
-      assert.equal(room.state.currentGameType, "1v1");
+      assert.equal(room.state.currentGameType, "BR");
       assert.equal(room.state.timer, 0);
       assert.equal(room.state.readyCount, 0);
       assert.equal(room.state.players.get("ada")?.isReady, false);
       assert.equal(spinEvents(broadcasts).length, 1);
-      assert.deepEqual([...room.state.selectedPlayers.toArray()].sort(), ["ada", "bea"]);
+      assert.deepEqual([...room.state.selectedPlayers.toArray()].sort(), ["ada", "bea", "cal"]);
 
       timers.flush();
       assert.equal(room.state.phase, "wheel");
 
       playWildCard(room, clients[2], {
         category: "Trivia",
-        type: "1v1",
+        type: "BR",
         selectedPlayers: ["ada", "bea"],
       });
       ready(room, clients[0]);
@@ -707,7 +707,7 @@ describe("ready to spin", { concurrency: 1 }, () => {
 
       playWildCard(room, clients[0], {
         category: "Scrabble",
-        type: "1v1",
+        type: "BR",
         selectedPlayers: ["ada", "bea"],
       });
       assert.equal(room.state.players.get("ada")?.cards.indexOf("WILD CARD"), -1);
@@ -737,7 +737,7 @@ describe("ready to spin", { concurrency: 1 }, () => {
   it("clears ready when a match aborts back to the chart and does not spin", async () => {
     const { room, broadcasts, clients } = chartRoom(["ada", "bea", "cal"]);
     room.state.phase = "playing";
-    room.state.currentGameType = "1v1";
+    room.state.currentGameType = "BR";
     room.state.selectedPlayers.push("ada", "bea");
     for (const id of ["ada", "bea", "cal"]) {
       const player = room.state.players.get(id);

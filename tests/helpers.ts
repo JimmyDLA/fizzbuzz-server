@@ -135,7 +135,7 @@ export function finish(game: IMiniGame, state: LobbyState, expected: ExpectedOut
   }
 }
 
-/** Resolution phase: Double Points extra +3, then effects are cleared. */
+/** Resolution phase: Double Points extra +3 on a normal round, then effects are cleared. */
 export function resolveRound(state: LobbyState): void {
   const room = new LobbyRoom();
   room.setState(state);

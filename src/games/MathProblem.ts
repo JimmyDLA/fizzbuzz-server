@@ -1,6 +1,14 @@
 import { Client } from "@colyseus/core";
 import { GameResult, IMiniGame } from "./IMiniGame";
 import { LobbyState } from "../rooms/schema/LobbyState";
+import {
+  connectedSelectedIds,
+  decideHigherTeamScore,
+  is2v2Round,
+  memberScoresOf,
+  write2v2Result,
+  writeRoundOutcome,
+} from "./team2v2";
 
 const generateMathProblem = () => {
     const operators = ['+', '-', '×', '÷'];
@@ -57,22 +65,23 @@ export class MathProblem implements IMiniGame {
   private readonly maxQuestions = 5;
   private isTransitioning: boolean = false;
   private playerHistory = new Map<string, boolean[]>();
+  /** Server-only answer. Kept out of synced `gameData` until the reveal. */
+  private currentCorrect: number | null = null;
 
   onInit(state: LobbyState): void {
     this.currentQuestionIndex = 0;
     this.isTransitioning = false;
     const puz = generateMathProblem();
+    this.currentCorrect = puz.correct;
     
     const gameData = {
       question: puz.question,
       options: puz.options,
-      correct: puz.correct,
       winnerId: null as string | null,
       gameOver: false,
       isLockedOut: false,
       isTransitioning: false,
       roundWinner: "",
-      correctAnswer: puz.correct,
       index: this.currentQuestionIndex,
       wrongAnswers: [] as number[],
       totalQuestions: this.maxQuestions,
@@ -100,7 +109,7 @@ export class MathProblem implements IMiniGame {
       if (pData.gameOver || pData.isLockedOut) return;
       if (pData.wrongAnswers && pData.wrongAnswers.includes(message.answer)) return;
 
-      if (message.answer === pData.correct) {
+      if (this.currentCorrect !== null && message.answer === this.currentCorrect) {
         p.gameScore += 1;
         this.isTransitioning = true;
 
@@ -117,7 +126,7 @@ export class MathProblem implements IMiniGame {
             const lp = JSON.parse(sp.gameData || "{}");
             lp.isTransitioning = true;
             lp.roundWinner = p.name;
-            lp.correctAnswer = pData.correct;
+            lp.correctAnswer = this.currentCorrect;
             sp.gameData = JSON.stringify(lp);
           }
         });
@@ -142,13 +151,15 @@ export class MathProblem implements IMiniGame {
             state.timer = 1;
           } else {
             const puz = generateMathProblem();
+            this.currentCorrect = puz.correct;
             state.selectedPlayers.forEach(id => {
                const player = state.players.get(id);
                if (player) {
                   const lp = JSON.parse(player.gameData);
                   lp.question = puz.question;
                   lp.options = puz.options;
-                  lp.correct = puz.correct;
+                  delete lp.correct;
+                  delete lp.correctAnswer;
                   lp.wrongAnswers = [];
                   lp.isLockedOut = false;
                   lp.isTransitioning = false;
@@ -190,7 +201,7 @@ export class MathProblem implements IMiniGame {
               const lp = JSON.parse(sp.gameData || "{}");
               lp.isTransitioning = true;
               lp.roundWinner = "Nobody";
-              lp.correctAnswer = pData.correct;
+              lp.correctAnswer = this.currentCorrect;
               sp.gameData = JSON.stringify(lp);
             }
           });
@@ -214,13 +225,15 @@ export class MathProblem implements IMiniGame {
               state.timer = 1;
             } else {
               const puz = generateMathProblem();
+              this.currentCorrect = puz.correct;
               state.selectedPlayers.forEach(id => {
                  const player = state.players.get(id);
                  if (player) {
                     const lp = JSON.parse(player.gameData);
                     lp.question = puz.question;
                     lp.options = puz.options;
-                    lp.correct = puz.correct;
+                    delete lp.correct;
+                    delete lp.correctAnswer;
                     lp.wrongAnswers = [];
                     lp.isLockedOut = false;
                     lp.isTransitioning = false;
@@ -264,6 +277,7 @@ export class MathProblem implements IMiniGame {
           const lp = JSON.parse(sp.gameData || "{}");
           lp.isTransitioning = true;
           lp.roundWinner = "Nobody";
+          lp.correctAnswer = this.currentCorrect;
           sp.gameData = JSON.stringify(lp);
         }
       });
@@ -285,13 +299,15 @@ export class MathProblem implements IMiniGame {
           state.timer = 1;
         } else {
           const puz = generateMathProblem();
+          this.currentCorrect = puz.correct;
           state.selectedPlayers.forEach(id => {
              const player = state.players.get(id);
              if (player) {
                 const lp = JSON.parse(player.gameData);
                 lp.question = puz.question;
                 lp.options = puz.options;
-                lp.correct = puz.correct;
+                delete lp.correct;
+                delete lp.correctAnswer;
                 lp.wrongAnswers = [];
                 lp.isLockedOut = false;
                 lp.isTransitioning = false;
@@ -307,9 +323,7 @@ export class MathProblem implements IMiniGame {
   onEnd(state: LobbyState): GameResult {
     let winners: string[] = [];
     let tiedIds: string[] = [];
-    const ids = state.selectedPlayers
-      .toArray()
-      .filter(id => state.players.has(id) && state.players.get(id)?.isConnected);
+    const ids = connectedSelectedIds(state);
 
     // Answers only. A Turbo +1 by itself is not acting.
     const answered: Record<string, number> = {};
@@ -332,13 +346,15 @@ export class MathProblem implements IMiniGame {
       });
     }
 
-    if (state.currentGameType === "2v2" && ids.length === 4) {
-      const t1Score = (state.players.get(ids[0])?.gameScore || 0) + (state.players.get(ids[1])?.gameScore || 0);
-      const t2Score = (state.players.get(ids[2])?.gameScore || 0) + (state.players.get(ids[3])?.gameScore || 0);
+    const scoreOf = (id: string) => state.players.get(id)?.gameScore || 0;
+    const is2v2 = is2v2Round(state, ids);
+    const t1Score = is2v2 ? scoreOf(ids[0]) + scoreOf(ids[1]) : 0;
+    const t2Score = is2v2 ? scoreOf(ids[2]) + scoreOf(ids[3]) : 0;
 
-      if (t1Score >= t2Score && t1Score > 0) winners.push(ids[0], ids[1]);
-      if (t2Score >= t1Score && t2Score > 0) winners.push(ids[2], ids[3]);
-      if (t1Score === t2Score && t1Score > 0) tiedIds = [...winners];
+    if (is2v2) {
+      const decided = decideHigherTeamScore(ids, t1Score, t2Score);
+      winners = decided.winners;
+      tiedIds = decided.tiedIds;
     } else {
       let maxScore = -1;
       ids.forEach(id => {
@@ -357,56 +373,48 @@ export class MathProblem implements IMiniGame {
       if (winners.length > 1) tiedIds = [...winners];
     }
 
-    state.lastWinners.clear();
-    state.lastLosers.clear();
+    writeRoundOutcome(state, ids, winners);
 
-    ids.forEach(id => {
-      const p = state.players.get(id);
-      if (p) {
-        if (winners.includes(id)) {
-          state.lastWinners.push(id);
-        } else {
-          state.lastLosers.push(id);
-        }
-      }
-    });
+    if (is2v2) {
+      write2v2Result(state, {
+        type: "timeline",
+        title: "Math Breakdown",
+        state,
+        ids,
+        team1Score: t1Score,
+        team2Score: t2Score,
+        team1ScoreLabel: `${t1Score} Team Points`,
+        team2ScoreLabel: `${t2Score} Team Points`,
+        winners,
+        memberScores: memberScoresOf(ids, (id) => {
+          const scoreValue = scoreOf(id);
+          return { scoreValue, scoreLabel: `${scoreValue}/${this.maxQuestions}` };
+        }),
+      });
+    } else {
+      const timeline = ids.map(id => {
+        const p = state.players.get(id);
+        const history = this.playerHistory.get(id) || [];
+        const scoreValue = p?.gameScore || 0;
+        return {
+          playerId: id,
+          playerName: p?.name || "Unknown",
+          scoreValue,
+          scoreLabel: `${scoreValue} Points`,
+          isWinner: winners.includes(id),
+          events: history.map((success, idx) => ({
+            label: `Q${idx + 1}`,
+            success
+          }))
+        };
+      }).sort((a, b) => b.scoreValue - a.scoreValue);
 
-    const is2v2 = state.currentGameType === "2v2" && ids.length === 4;
-    const t1Score = is2v2 ? (state.players.get(ids[0])?.gameScore || 0) + (state.players.get(ids[1])?.gameScore || 0) : 0;
-    const t2Score = is2v2 ? (state.players.get(ids[2])?.gameScore || 0) + (state.players.get(ids[3])?.gameScore || 0) : 0;
-
-    const timeline = ids.map(id => {
-      const p = state.players.get(id);
-      const history = this.playerHistory.get(id) || [];
-      
-      let scoreValue = p?.gameScore || 0;
-      let scoreLabel = `${scoreValue} Points`;
-
-      if (is2v2) {
-        const isTeam1 = id === ids[0] || id === ids[1];
-        const teamScore = isTeam1 ? t1Score : t2Score;
-        scoreValue = teamScore;
-        scoreLabel = `${teamScore} Team Points (${p?.gameScore || 0} Individually)`;
-      }
-
-      return {
-        playerId: id,
-        playerName: p?.name || "Unknown",
-        scoreValue,
-        scoreLabel,
-        isWinner: winners.includes(id),
-        events: history.map((success, idx) => ({
-          label: `Q${idx + 1}`,
-          success
-        }))
-      };
-    }).sort((a, b) => b.scoreValue - a.scoreValue);
-
-    state.lastGameResult = JSON.stringify({
-      type: "timeline",
-      title: "Math Breakdown",
-      timeline
-    });
+      state.lastGameResult = JSON.stringify({
+        type: "timeline",
+        title: "Math Breakdown",
+        timeline
+      });
+    }
 
     const actionScores = answered;
 

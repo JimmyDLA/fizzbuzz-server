@@ -1,0 +1,12 @@
+# Minimal Supabase CLI config for schema work and `supabase db push`.
+# Link a remote project with `supabase link --project-ref <project-ref>` before pushing.
+
+project_id = "fizzbuzz-server"
+
+[api]
+enabled = true
+schemas = ["public"]
+extra_search_path = ["public", "extensions"]
+
+[db]
+major_version = 15

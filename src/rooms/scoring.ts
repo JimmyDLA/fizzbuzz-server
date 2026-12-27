@@ -15,7 +15,7 @@ function markNoWinners(state: LobbyState): void {
   } catch {
     return;
   }
-  for (const key of ["leaderboard", "timeline"] as const) {
+  for (const key of ["leaderboard", "timeline", "teams"] as const) {
     const rows = parsed?.[key];
     if (!Array.isArray(rows)) continue;
     for (const row of rows) {
@@ -28,7 +28,7 @@ function markNoWinners(state: LobbyState): void {
 /**
  * When nobody acts, every contestant scores 0 and everyone drinks.
  * A reported win is dropped. A tie with any score above 0 stays as reported.
- * Games that omit actionScores (Hot Potato, Rock Paper Scissors, Simon Says)
+ * Games that omit actionScores (Hot Potato, Simon Says)
  * are left alone.
  */
 export function applyNoActionRound(state: LobbyState, result: GameResult): GameResult {
@@ -57,7 +57,6 @@ export function applyNoActionRound(state: LobbyState, result: GameResult): GameR
  * and must not write player.score or player.drinks.
  * A tie is not re-decided here: winners and losers already say who won and who drinks.
  * A betting round does not call this. It pays the pot instead of +3.
- * Rock Paper Scissors on a betting round still calls `applyDrinks`.
  */
 export function applyStandardScoring(state: LobbyState, result: GameResult): void {
   for (const id of result.winners) {
@@ -86,6 +85,7 @@ export function scoreGameResult(state: LobbyState, result: GameResult): GameResu
  * Extra +3 for each winning player who has Double Points active.
  * Applied at resolution, after the standard +3, so a winning holder ends at +6.
  * Losers are not in lastWinners, so a losing holder gets no points.
+ * A settled betting round does not call this. It doubles the pot share instead.
  */
 export function applyDoublePoints(state: LobbyState): void {
   state.lastWinners.forEach(winnerId => {

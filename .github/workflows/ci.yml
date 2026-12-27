@@ -2,9 +2,9 @@ name: CI
 
 on:
   pull_request:
-    branches: [dev]
+    branches: [dev, feat/single-online]
   push:
-    branches: [dev]
+    branches: [dev, feat/single-online]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

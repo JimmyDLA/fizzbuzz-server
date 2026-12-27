@@ -6,7 +6,6 @@ import { HotPotato } from "../src/games/HotPotato";
 import { LumberCut } from "../src/games/LumberCut";
 import { MathProblem } from "../src/games/MathProblem";
 import { Perfection } from "../src/games/Perfection";
-import { RockPaperScissors, SUDDEN_DEATH_PICK_MS } from "../src/games/RockPaperScissors";
 import { Scrabble } from "../src/games/Scrabble";
 import { ScreenPainting } from "../src/games/ScreenPainting";
 import { SimonSays } from "../src/games/SimonSays";
@@ -29,11 +28,11 @@ import {
 /**
  * Scoring outcomes for every mini-game. Each game reports winners, losers, and
  * who tied; LobbyRoom applies +3 and one drink. These quirks are intentional.
- * - Non-RPS ties: every tied player wins, and a 2v2 tie is both teams win.
+ * - Score ties: every tied player wins, and a 2v2 tie is both teams win.
  * - A score of 0 is not a win. Nobody acting means everyone drinks and nobody gets +3.
- * - RPS ties replay until one player wins a throw: no score and no drink for a tied throw or a level match. A strict lead when time expires still wins. Battle Royale still scores only the first two ids.
  * - Hot Potato Battle Royale: everyone except the holder gets +3.
- * - Screen Painting timeout: the earliest selected player at the top coverage wins alone.
+ * - Screen Painting timeout: the earliest selected player at the top coverage wins alone in BR.
+ * - 2v2 results are team payloads with per-member scores; both teammates share the win.
  */
 
 const score = (points: number, drinks = 0) => ({ score: points, drinks });
@@ -90,7 +89,7 @@ describe("Tapping Race", () => {
 
   it("SCO-003 / SCO-007 tie: every player on the top score wins", () => {
     const state = makeState({
-      type: "1v1",
+      type: "BR",
       players: [
         { id: "a", name: "Ada", gameScore: 4 },
         { id: "b", name: "Bea", gameScore: 4 },
@@ -139,12 +138,35 @@ describe("Tapping Race", () => {
       winners: ["a", "b"],
       losers: ["c", "d"],
       tiedIds: [],
-      result: board("Final Tap Counts", [
-        { playerId: "a", playerName: "Ada", scoreValue: 6, scoreLabel: "6 Team Taps (5 Individually)", isWinner: true },
-        { playerId: "b", playerName: "Bea", scoreValue: 6, scoreLabel: "6 Team Taps (1 Individually)", isWinner: true },
-        { playerId: "c", playerName: "Cal", scoreValue: 5, scoreLabel: "5 Team Taps (3 Individually)", isWinner: false },
-        { playerId: "d", playerName: "Dee", scoreValue: 5, scoreLabel: "5 Team Taps (2 Individually)", isWinner: false },
-      ]),
+      result: {
+        type: "leaderboard",
+        mode: "2v2",
+        title: "Final Tap Counts",
+        teams: [
+          {
+            teamIndex: 0,
+            teamLabel: "TEAM 1",
+            members: [
+              { playerId: "a", playerName: "Ada", scoreValue: 5, scoreLabel: "5 Taps" },
+              { playerId: "b", playerName: "Bea", scoreValue: 1, scoreLabel: "1 Taps" },
+            ],
+            teamScore: 6,
+            teamScoreLabel: "6 Team Taps",
+            isWinner: true,
+          },
+          {
+            teamIndex: 1,
+            teamLabel: "TEAM 2",
+            members: [
+              { playerId: "c", playerName: "Cal", scoreValue: 3, scoreLabel: "3 Taps" },
+              { playerId: "d", playerName: "Dee", scoreValue: 2, scoreLabel: "2 Taps" },
+            ],
+            teamScore: 5,
+            teamScoreLabel: "5 Team Taps",
+            isWinner: false,
+          },
+        ],
+      },
     });
 
     const tied = makeState({
@@ -216,7 +238,7 @@ describe("Tapping Race", () => {
 
   it("turbo counts 1.5 per tap toward who wins, and the lobby payout stays +3", () => {
     const state = makeState({
-      type: "1v1",
+      type: "BR",
       players: [
         { id: "a", name: "Ada", effects: JSON.stringify({ turbo: true }) },
         { id: "b", name: "Bea" },
@@ -243,7 +265,7 @@ describe("Tapping Race", () => {
 describe("Math Problem", () => {
   it("awards the high score and shares a tie", () => {
     const ahead = makeState({
-      type: "1v1",
+      type: "BR",
       players: [
         { id: "a", name: "Ada", gameScore: 3 },
         { id: "b", name: "Bea", gameScore: 1 },
@@ -282,7 +304,7 @@ describe("Math Problem", () => {
 
   it("gives no points when every score is 0", () => {
     const state = makeState({
-      type: "1v1",
+      type: "BR",
       players: [
         { id: "a", name: "Ada" },
         { id: "b", name: "Bea" },
@@ -332,7 +354,7 @@ describe("Math Problem", () => {
 
   it("turbo adds +1 gameScore at the end before deciding the winner", () => {
     const flipped = makeState({
-      type: "1v1",
+      type: "BR",
       players: [
         { id: "a", name: "Ada", gameScore: 2 },
         { id: "b", name: "Bea", gameScore: 2, effects: JSON.stringify({ turbo: true }) },
@@ -355,7 +377,7 @@ describe("Math Problem", () => {
     });
 
     const stillTied = makeState({
-      type: "1v1",
+      type: "BR",
       players: [
         { id: "a", name: "Ada", gameScore: 2, effects: JSON.stringify({ turbo: true }) },
         { id: "b", name: "Bea", gameScore: 2, effects: JSON.stringify({ turbo: true }) },
@@ -372,7 +394,7 @@ describe("Math Problem", () => {
 
   it("a Turbo point on a blank board is no action, so everyone loses", () => {
     const state = makeState({
-      type: "1v1",
+      type: "BR",
       players: [
         { id: "a", name: "Ada", effects: JSON.stringify({ turbo: true }) },
         { id: "b", name: "Bea" },
@@ -421,7 +443,7 @@ describe("Trivia", () => {
     });
 
     const zeros = makeState({
-      type: "1v1",
+      type: "BR",
       players: [
         { id: "a", name: "Ada" },
         { id: "b", name: "Bea" },
@@ -471,7 +493,7 @@ describe("Trivia", () => {
 
   it("turbo adds +1 gameScore at the end", () => {
     const state = makeState({
-      type: "1v1",
+      type: "BR",
       players: [
         { id: "a", name: "Ada", gameScore: 1, effects: JSON.stringify({ turbo: true }) },
         { id: "b", name: "Bea", gameScore: 1 },
@@ -488,7 +510,7 @@ describe("Trivia", () => {
 
   it("a Turbo point on a blank board is no action, so everyone loses", () => {
     const state = makeState({
-      type: "1v1",
+      type: "BR",
       players: [
         { id: "a", name: "Ada" },
         { id: "b", name: "Bea", effects: JSON.stringify({ turbo: true }) },
@@ -519,7 +541,7 @@ describe("Hot Potato", () => {
 
   it("MIN-004 the holder drinks and the other player scores", () => {
     const state = makeState({
-      type: "1v1",
+      type: "BR",
       players: [
         { id: "a", name: "Ada" },
         { id: "b", name: "Bea" },
@@ -594,7 +616,7 @@ describe("Hot Potato", () => {
 
 describe("Lumber Cut", () => {
   it("MIN-013 nobody cut: everyone loses", () => {
-    for (const type of ["1v1", "BR", "2v2"] as const) {
+    for (const type of ["BR", "2v2"] as const) {
       const players = type === "2v2"
         ? [
             { id: "a", name: "Ada" },
@@ -616,20 +638,50 @@ describe("Lumber Cut", () => {
         winners: [],
         losers: ids,
         tiedIds: [],
-        result: board("Lumber Cut Results", players.map((entry) => ({
-          playerId: entry.id,
-          playerName: entry.name,
-          scoreValue: 0,
-          scoreLabel: "0% Cut",
-          isWinner: false,
-        }))),
+        result: type === "2v2"
+          ? {
+              type: "leaderboard",
+              mode: "2v2",
+              title: "Lumber Cut Results",
+              teams: [
+                {
+                  teamIndex: 0,
+                  teamLabel: "TEAM 1",
+                  members: [
+                    { playerId: "a", playerName: "Ada", scoreValue: 0, scoreLabel: "0 Logs" },
+                    { playerId: "b", playerName: "Bea", scoreValue: 0, scoreLabel: "0 Logs" },
+                  ],
+                  teamScore: 0,
+                  teamScoreLabel: "0% Cut",
+                  isWinner: false,
+                },
+                {
+                  teamIndex: 1,
+                  teamLabel: "TEAM 2",
+                  members: [
+                    { playerId: "c", playerName: "Cal", scoreValue: 0, scoreLabel: "0 Logs" },
+                    { playerId: "d", playerName: "Dee", scoreValue: 0, scoreLabel: "0 Logs" },
+                  ],
+                  teamScore: 0,
+                  teamScoreLabel: "0% Cut",
+                  isWinner: false,
+                },
+              ],
+            }
+          : board("Lumber Cut Results", players.map((entry) => ({
+              playerId: entry.id,
+              playerName: entry.name,
+              scoreValue: 0,
+              scoreLabel: "0% Cut",
+              isWinner: false,
+            }))),
       });
     }
   });
 
   it("highest cut wins, and an equal cut is shared", () => {
     const ahead = makeState({
-      type: "1v1",
+      type: "BR",
       players: [
         { id: "a", name: "Ada" },
         { id: "b", name: "Bea" },
@@ -723,7 +775,7 @@ describe("Lumber Cut", () => {
 
   it("a left-only pull leaves pairs at 0, so everyone loses", () => {
     const state = makeState({
-      type: "1v1",
+      type: "BR",
       players: [
         { id: "a", name: "Ada" },
         { id: "b", name: "Bea" },
@@ -745,7 +797,7 @@ describe("Lumber Cut", () => {
 
   it("pays no points, including Double Points, when nobody cut", () => {
     const state = makeState({
-      type: "1v1",
+      type: "BR",
       players: [
         { id: "a", name: "Ada", effects: JSON.stringify({ doublePoints: true }) },
         { id: "b", name: "Bea", effects: JSON.stringify({ doublePoints: true }) },
@@ -767,7 +819,7 @@ describe("Lumber Cut", () => {
 
   it("does not drink a disconnected player when nobody cut", () => {
     const state = makeState({
-      type: "1v1",
+      type: "BR",
       players: [
         { id: "a", name: "Ada" },
         { id: "b", name: "Bea", score: 4, drinks: 2, connected: false },
@@ -785,7 +837,7 @@ describe("Lumber Cut", () => {
 
   it("turbo adds 1.5 pairs for the player who finishes the cut", () => {
     const state = makeState({
-      type: "1v1",
+      type: "BR",
       players: [
         { id: "a", name: "Ada", effects: JSON.stringify({ turbo: true }) },
         { id: "b", name: "Bea" },
@@ -810,7 +862,7 @@ describe("Lumber Cut", () => {
 
   it("does nothing when nobody is connected", () => {
     const state = makeState({
-      type: "1v1",
+      type: "BR",
       players: [
         { id: "a", name: "Ada", score: 9, connected: false },
         { id: "b", name: "Bea", score: 4, drinks: 2, connected: false },
@@ -829,683 +881,6 @@ describe("Lumber Cut", () => {
   });
 });
 
-describe("Rock Paper Scissors", () => {
-  function playRound(game: RockPaperScissors, state: LobbyState, first: string, second: string, advance: (ms: number) => void) {
-    game.onMessage(client("a"), { action: "pick", choice: first }, state);
-    game.onMessage(client("b"), { action: "pick", choice: second }, state);
-    advance(3200);
-    game.onTick(state);
-    advance(2001);
-    game.onTick(state);
-    advance(2001);
-    game.onTick(state);
-  }
-
-  function word(state: LobbyState): string {
-    return JSON.parse(player(state, "a").gameData).animationWord;
-  }
-
-  /** One LobbyRoom second: the clock decrements, then the game ticks, then the room scores if timer < -1. */
-  function lobbyTick(game: RockPaperScissors, state: LobbyState): boolean {
-    state.timer -= 1;
-    game.onTick(state);
-    return state.timer < -1;
-  }
-
-  function openSuddenDeathWindow(game: RockPaperScissors, state: LobbyState, advance: (ms: number) => void) {
-    advance(2001);
-    game.onTick(state);
-  }
-
-  function pair(): { type: "1v1"; players: Array<{ id: string; name: string }> } {
-    return {
-      type: "1v1",
-      players: [
-        { id: "a", name: "Ada" },
-        { id: "b", name: "Bea" },
-      ],
-    };
-  }
-
-  it("first to two round wins gets +3 and the other drinks", () => {
-    const state = makeState({
-      type: "1v1",
-      players: [
-        { id: "a", name: "Ada" },
-        { id: "b", name: "Bea" },
-      ],
-    });
-    const game = new RockPaperScissors();
-    game.onInit(state);
-    withClock((advance) => {
-      playRound(game, state, "rock", "scissors", advance);
-      playRound(game, state, "rock", "scissors", advance);
-      finish(game, state, {
-        scores: { a: score(3), b: score(0, 1) },
-        winners: ["a"],
-        losers: ["b"],
-        tiedIds: [],
-        result: {
-          type: "elimination",
-          title: "RPS Results",
-          leaderboard: [
-            { playerId: "a", playerName: "Ada", scoreLabel: "Winner! (2 Wins)", isWinner: true },
-            { playerId: "b", playerName: "Bea", scoreLabel: "Defeated (0 Wins)", isWinner: false },
-          ],
-        },
-      });
-    });
-  });
-
-  it("MIN-006 a tied throw replays and does not score or drink", () => {
-    const state = makeState(pair());
-    const game = new RockPaperScissors();
-    game.onInit(state);
-    withClock((advance) => {
-      game.onMessage(client("a"), { action: "pick", choice: "rock" }, state);
-      game.onMessage(client("b"), { action: "pick", choice: "rock" }, state);
-      advance(3200);
-      game.onTick(state);
-      advance(2001);
-      game.onTick(state);
-
-      assert.equal(word(state), "TIE! TRY AGAIN...");
-      assert.equal(player(state, "a").score, 0);
-      assert.equal(player(state, "b").score, 0);
-      assert.equal(player(state, "a").drinks, 0);
-      assert.equal(player(state, "b").drinks, 0);
-      const shown = JSON.parse(player(state, "a").gameData);
-      assert.deepEqual(shown.picks, {});
-      assert.equal(shown.reveal, false);
-      assert.equal(shown.gameOver, false);
-
-      advance(2001);
-      game.onTick(state);
-      playRound(game, state, "rock", "scissors", advance);
-      playRound(game, state, "paper", "rock", advance);
-      finish(game, state, {
-        scores: { a: score(3), b: score(0, 1) },
-        winners: ["a"],
-        losers: ["b"],
-        tiedIds: [],
-        result: {
-          type: "elimination",
-          title: "RPS Results",
-          leaderboard: [
-            { playerId: "a", playerName: "Ada", scoreLabel: "Winner! (2 Wins)", isWinner: true },
-            { playerId: "b", playerName: "Bea", scoreLabel: "Defeated (0 Wins)", isWinner: false },
-          ],
-        },
-      });
-    });
-  });
-
-  it("MIN-006 / SCO-003 a 1-1 when time expires plays sudden death, then pays the decisive throw once", () => {
-    const state = makeState(pair());
-    const game = new RockPaperScissors();
-    game.onInit(state);
-    state.timer = 30;
-    withClock((advance) => {
-      playRound(game, state, "rock", "scissors", advance);
-      playRound(game, state, "rock", "paper", advance);
-      state.timer = 0;
-      assert.equal(lobbyTick(game, state), false);
-      assert.equal(word(state), "SUDDEN DEATH!");
-      assert.equal(player(state, "a").score, 0);
-      assert.equal(player(state, "b").drinks, 0);
-      assert.equal(state.timer < -1, false);
-
-      openSuddenDeathWindow(game, state, advance);
-      playRound(game, state, "scissors", "paper", advance);
-      finish(game, state, {
-        scores: { a: score(3), b: score(0, 1) },
-        winners: ["a"],
-        losers: ["b"],
-        tiedIds: [],
-        result: {
-          type: "elimination",
-          title: "RPS Results",
-          leaderboard: [
-            { playerId: "a", playerName: "Ada", scoreLabel: "Winner! (2 Wins)", isWinner: true },
-            { playerId: "b", playerName: "Bea", scoreLabel: "Defeated (1 Wins)", isWinner: false },
-          ],
-        },
-      });
-    });
-  });
-
-  it("MIN-006 / SCO-007 a 0-0 when time expires is not scored until sudden death has a winner", () => {
-    const state = makeState(pair());
-    const game = new RockPaperScissors();
-    game.onInit(state);
-    state.timer = 1;
-    withClock((advance) => {
-      assert.equal(lobbyTick(game, state), false);
-      assert.notEqual(word(state), "SUDDEN DEATH!");
-      assert.equal(lobbyTick(game, state), false);
-      assert.equal(word(state), "SUDDEN DEATH!");
-      for (let i = 0; i < 30; i++) assert.equal(lobbyTick(game, state), false);
-      assert.equal(player(state, "a").score, 0);
-      assert.equal(player(state, "b").score, 0);
-      assert.equal(player(state, "a").drinks, 0);
-      assert.equal(player(state, "b").drinks, 0);
-
-      openSuddenDeathWindow(game, state, advance);
-      playRound(game, state, "paper", "rock", advance);
-      finish(game, state, {
-        scores: { a: score(3), b: score(0, 1) },
-        winners: ["a"],
-        losers: ["b"],
-        tiedIds: [],
-        result: {
-          type: "elimination",
-          title: "RPS Results",
-          leaderboard: [
-            { playerId: "a", playerName: "Ada", scoreLabel: "Winner! (1 Wins)", isWinner: true },
-            { playerId: "b", playerName: "Bea", scoreLabel: "Defeated (0 Wins)", isWinner: false },
-          ],
-        },
-      });
-    });
-  });
-
-  it("SCO-003 same-choice sudden-death throws keep replaying, and a later winner is paid once", () => {
-    const state = makeState(pair());
-    const game = new RockPaperScissors();
-    game.onInit(state);
-    state.timer = 0;
-    withClock((advance) => {
-      assert.equal(lobbyTick(game, state), false);
-      openSuddenDeathWindow(game, state, advance);
-      for (let i = 0; i < 4; i++) {
-        playRound(game, state, "paper", "paper", advance);
-        assert.equal(player(state, "a").score, 0);
-        assert.equal(player(state, "b").drinks, 0);
-        assert.equal(JSON.parse(player(state, "a").gameData).gameOver, false);
-      }
-      playRound(game, state, "rock", "scissors", advance);
-      finish(game, state, {
-        scores: { a: score(3), b: score(0, 1) },
-        winners: ["a"],
-        losers: ["b"],
-        tiedIds: [],
-      });
-    });
-  });
-
-  it("a sudden-death no-pick loses that throw when the opponent picked", () => {
-    const state = makeState(pair());
-    const game = new RockPaperScissors();
-    game.onInit(state);
-    state.timer = 0;
-    withClock((advance) => {
-      assert.equal(lobbyTick(game, state), false);
-      openSuddenDeathWindow(game, state, advance);
-      game.onMessage(client("b"), { action: "pick", choice: "scissors" }, state);
-      advance(SUDDEN_DEATH_PICK_MS + 1);
-      game.onTick(state);
-      finish(game, state, {
-        scores: { a: score(0, 1), b: score(3) },
-        winners: ["b"],
-        losers: ["a"],
-        tiedIds: [],
-        result: {
-          type: "elimination",
-          title: "RPS Results",
-          leaderboard: [
-            { playerId: "b", playerName: "Bea", scoreLabel: "Winner! (1 Wins)", isWinner: true },
-            { playerId: "a", playerName: "Ada", scoreLabel: "Defeated (0 Wins)", isWinner: false },
-          ],
-        },
-      });
-    });
-  });
-
-  it("SCO-007 neither player picking replays the throw, with no cap and no score", () => {
-    const state = makeState(pair());
-    const game = new RockPaperScissors();
-    game.onInit(state);
-    state.timer = 0;
-    withClock((advance) => {
-      assert.equal(lobbyTick(game, state), false);
-      openSuddenDeathWindow(game, state, advance);
-      for (let i = 0; i < 4; i++) {
-        advance(SUDDEN_DEATH_PICK_MS + 1);
-        game.onTick(state);
-        assert.equal(word(state), "NO PICK! TRY AGAIN...");
-        assert.equal(player(state, "a").score, 0);
-        assert.equal(player(state, "b").drinks, 0);
-        assert.equal(state.timer < -1, false);
-        openSuddenDeathWindow(game, state, advance);
-      }
-      game.onMessage(client("a"), { action: "pick", choice: "paper" }, state);
-      game.onMessage(client("b"), { action: "pick", choice: "rock" }, state);
-      advance(3200);
-      game.onTick(state);
-      advance(2001);
-      game.onTick(state);
-      finish(game, state, {
-        scores: { a: score(3), b: score(0, 1) },
-        winners: ["a"],
-        losers: ["b"],
-        tiedIds: [],
-      });
-    });
-  });
-
-  it("a strict 1-0 lead when time expires wins without another throw", () => {
-    const state = makeState(pair());
-    const game = new RockPaperScissors();
-    game.onInit(state);
-    state.timer = 10;
-    withClock((advance) => {
-      playRound(game, state, "rock", "scissors", advance);
-      state.timer = 0;
-      assert.equal(lobbyTick(game, state), false);
-      assert.equal(state.timer, 0);
-      assert.notEqual(word(state), "SUDDEN DEATH!");
-      finish(game, state, {
-        scores: { a: score(3), b: score(0, 1) },
-        winners: ["a"],
-        losers: ["b"],
-        tiedIds: [],
-        result: {
-          type: "elimination",
-          title: "RPS Results",
-          leaderboard: [
-            { playerId: "a", playerName: "Ada", scoreLabel: "Winner! (1 Wins)", isWinner: true },
-            { playerId: "b", playerName: "Bea", scoreLabel: "Defeated (0 Wins)", isWinner: false },
-          ],
-        },
-      });
-    });
-  });
-
-  it("a lone pick when regulation time expires wins that throw", () => {
-    const state = makeState(pair());
-    const game = new RockPaperScissors();
-    game.onInit(state);
-    state.timer = 0;
-    withClock(() => {
-      game.onMessage(client("a"), { action: "pick", choice: "rock" }, state);
-      assert.equal(lobbyTick(game, state), false);
-      finish(game, state, {
-        scores: { a: score(3), b: score(0, 1) },
-        winners: ["a"],
-        losers: ["b"],
-        tiedIds: [],
-        result: {
-          type: "elimination",
-          title: "RPS Results",
-          leaderboard: [
-            { playerId: "a", playerName: "Ada", scoreLabel: "Winner! (1 Wins)", isWinner: true },
-            { playerId: "b", playerName: "Bea", scoreLabel: "Defeated (0 Wins)", isWinner: false },
-          ],
-        },
-      });
-    });
-  });
-
-  it("the trailing player's lone pick evens the match and sudden death is not scored yet", () => {
-    const state = makeState(pair());
-    const game = new RockPaperScissors();
-    game.onInit(state);
-    state.timer = 10;
-    withClock((advance) => {
-      playRound(game, state, "rock", "scissors", advance);
-      game.onMessage(client("b"), { action: "pick", choice: "paper" }, state);
-      state.timer = 0;
-      assert.equal(lobbyTick(game, state), false);
-      assert.equal(word(state), "SUDDEN DEATH!");
-      assert.equal(player(state, "a").score, 0);
-      assert.equal(player(state, "b").drinks, 0);
-      const shown = JSON.parse(player(state, "a").gameData);
-      assert.equal(shown.scores.a, 1);
-      assert.equal(shown.scores.b, 1);
-
-      openSuddenDeathWindow(game, state, advance);
-      playRound(game, state, "rock", "paper", advance);
-      finish(game, state, {
-        scores: { a: score(0, 1), b: score(3) },
-        winners: ["b"],
-        losers: ["a"],
-        tiedIds: [],
-        result: {
-          type: "elimination",
-          title: "RPS Results",
-          leaderboard: [
-            { playerId: "b", playerName: "Bea", scoreLabel: "Winner! (2 Wins)", isWinner: true },
-            { playerId: "a", playerName: "Ada", scoreLabel: "Defeated (1 Wins)", isWinner: false },
-          ],
-        },
-      });
-    });
-  });
-
-  it("a throw still in progress when time expires is resolved, and a tie continues into sudden death", () => {
-    const state = makeState(pair());
-    const game = new RockPaperScissors();
-    game.onInit(state);
-    state.timer = 5;
-    withClock((advance) => {
-      game.onMessage(client("a"), { action: "pick", choice: "rock" }, state);
-      game.onMessage(client("b"), { action: "pick", choice: "rock" }, state);
-      advance(3200);
-      state.timer = -1;
-      game.onTick(state);
-      assert.equal(state.timer >= 0, true);
-      advance(2001);
-      game.onTick(state);
-      assert.equal(word(state), "TIE! TRY AGAIN...");
-      assert.equal(player(state, "a").drinks, 0);
-      openSuddenDeathWindow(game, state, advance);
-      assert.equal(word(state), "SUDDEN DEATH!");
-      openSuddenDeathWindow(game, state, advance);
-      playRound(game, state, "scissors", "rock", advance);
-      finish(game, state, {
-        scores: { a: score(0, 1), b: score(3) },
-        winners: ["b"],
-        losers: ["a"],
-        tiedIds: [],
-      });
-    });
-  });
-
-  it("SCO-003 calling onEnd on a level score does not both-lose or pay anyone", () => {
-    const state = makeState(pair());
-    const game = new RockPaperScissors();
-    game.onInit(state);
-    state.timer = 30;
-    withClock((advance) => {
-      playRound(game, state, "rock", "scissors", advance);
-      playRound(game, state, "rock", "paper", advance);
-      finish(game, state, {
-        scores: { a: score(0), b: score(0) },
-        winners: [],
-        losers: [],
-        tiedIds: [],
-        result: {
-          type: "elimination",
-          title: "RPS Results",
-          leaderboard: [
-            { playerId: "a", playerName: "Ada", scoreLabel: "Tied (1 Wins)", isWinner: false },
-            { playerId: "b", playerName: "Bea", scoreLabel: "Tied (1 Wins)", isWinner: false },
-          ],
-        },
-      });
-    });
-  });
-
-  function view(state: LobbyState, id: string): any {
-    return JSON.parse(player(state, id).gameData);
-  }
-
-  function dropSelected(state: LobbyState, id: string): void {
-    const idx = state.selectedPlayers.indexOf(id);
-    if (idx !== -1) state.selectedPlayers.splice(idx, 1);
-  }
-
-  it("BR substitute inherits the seat and the paid winner matches the banner", () => {
-    const state = makeState({
-      type: "BR",
-      players: [
-        { id: "a", name: "Ada" },
-        { id: "b", name: "Bea" },
-        { id: "c", name: "Cal" },
-      ],
-    });
-    const game = new RockPaperScissors();
-    game.onInit(state);
-    state.timer = 30;
-    withClock((advance) => {
-      playRound(game, state, "rock", "scissors", advance);
-      playRound(game, state, "rock", "paper", advance);
-      state.timer = 0;
-      assert.equal(lobbyTick(game, state), false);
-      openSuddenDeathWindow(game, state, advance);
-
-      dropSelected(state, "a");
-      game.onPlayerDisconnect("a", state);
-
-      const swapped = view(state, "c");
-      assert.equal(swapped.animationWord, "FRESH THROW!");
-      assert.deepEqual(swapped.picks, {});
-      assert.equal(swapped.scores.b, 1);
-      assert.equal(swapped.scores.c, 1);
-      assert.equal(player(state, "a").score, 0);
-      assert.equal(player(state, "c").drinks, 0);
-
-      game.onMessage(client("b"), { action: "pick", choice: "rock" }, state);
-      game.onMessage(client("c"), { action: "pick", choice: "paper" }, state);
-      advance(3200);
-      game.onTick(state);
-      advance(2001);
-      game.onTick(state);
-      assert.equal(view(state, "c").animationWord, "Cal WINS MATCH!");
-
-      finish(game, state, {
-        scores: { a: score(0), b: score(0, 1), c: score(3) },
-        winners: ["c"],
-        losers: ["b"],
-        tiedIds: [],
-        result: {
-          type: "elimination",
-          title: "RPS Results",
-          leaderboard: [
-            { playerId: "c", playerName: "Cal", scoreLabel: "Winner! (2 Wins)", isWinner: true },
-            { playerId: "b", playerName: "Bea", scoreLabel: "Defeated (1 Wins)", isWinner: false },
-          ],
-        },
-      });
-    });
-  });
-
-  it("BR substitute gets a fresh throw window instead of the leftover one", () => {
-    const state = makeState({
-      type: "BR",
-      players: [
-        { id: "a", name: "Ada" },
-        { id: "b", name: "Bea" },
-        { id: "c", name: "Cal" },
-      ],
-    });
-    const game = new RockPaperScissors();
-    game.onInit(state);
-    state.timer = 0;
-    withClock((advance) => {
-      assert.equal(lobbyTick(game, state), false);
-      openSuddenDeathWindow(game, state, advance);
-      game.onMessage(client("a"), { action: "pick", choice: "rock" }, state);
-      advance(SUDDEN_DEATH_PICK_MS - 1000);
-
-      dropSelected(state, "b");
-      game.onPlayerDisconnect("b", state);
-      assert.equal(view(state, "c").animationWord, "FRESH THROW!");
-      assert.deepEqual(view(state, "c").picks, {});
-
-      advance(2000);
-      game.onTick(state);
-      assert.notEqual(view(state, "a").animationWord, "Ada WINS MATCH!");
-      assert.equal(player(state, "a").score, 0);
-      assert.equal(player(state, "c").drinks, 0);
-      assert.equal(player(state, "c").score, 0);
-
-      game.onMessage(client("a"), { action: "pick", choice: "scissors" }, state);
-      game.onMessage(client("c"), { action: "pick", choice: "rock" }, state);
-      advance(3200);
-      game.onTick(state);
-      advance(2001);
-      game.onTick(state);
-      assert.equal(view(state, "c").animationWord, "Cal WINS MATCH!");
-
-      finish(game, state, {
-        scores: { a: score(0, 1), b: score(0), c: score(3) },
-        winners: ["c"],
-        losers: ["a"],
-        tiedIds: [],
-        result: {
-          type: "elimination",
-          title: "RPS Results",
-          leaderboard: [
-            { playerId: "c", playerName: "Cal", scoreLabel: "Winner! (1 Wins)", isWinner: true },
-            { playerId: "a", playerName: "Ada", scoreLabel: "Defeated (0 Wins)", isWinner: false },
-          ],
-        },
-      });
-    });
-  });
-
-  it("a non-contestant leaving Battle Royale does not reset the open throw", () => {
-    const state = makeState({
-      type: "BR",
-      players: [
-        { id: "a", name: "Ada" },
-        { id: "b", name: "Bea" },
-        { id: "c", name: "Cal" },
-      ],
-    });
-    const game = new RockPaperScissors();
-    game.onInit(state);
-    state.timer = 0;
-    withClock((advance) => {
-      assert.equal(lobbyTick(game, state), false);
-      openSuddenDeathWindow(game, state, advance);
-      game.onMessage(client("a"), { action: "pick", choice: "paper" }, state);
-      dropSelected(state, "c");
-      game.onPlayerDisconnect("c", state);
-      assert.deepEqual(view(state, "a").picks, { a: true });
-      assert.notEqual(view(state, "a").animationWord, "FRESH THROW!");
-
-      advance(SUDDEN_DEATH_PICK_MS + 1);
-      game.onTick(state);
-      finish(game, state, {
-        scores: { a: score(3), b: score(0, 1), c: score(0) },
-        winners: ["a"],
-        losers: ["b"],
-        tiedIds: [],
-      });
-    });
-  });
-
-  it("a locked throw is scored before a contestant is substituted", () => {
-    const state = makeState({
-      type: "BR",
-      players: [
-        { id: "a", name: "Ada" },
-        { id: "b", name: "Bea" },
-        { id: "c", name: "Cal" },
-      ],
-    });
-    const game = new RockPaperScissors();
-    game.onInit(state);
-    state.timer = 15;
-    withClock((advance) => {
-      playRound(game, state, "rock", "scissors", advance);
-      game.onMessage(client("a"), { action: "pick", choice: "rock" }, state);
-      game.onMessage(client("b"), { action: "pick", choice: "paper" }, state);
-      advance(1000);
-      game.onTick(state);
-      assert.equal(word(state), "PAPER...");
-
-      dropSelected(state, "a");
-      game.onPlayerDisconnect("a", state);
-
-      const shown = view(state, "c");
-      assert.equal(shown.scores.b, 1);
-      assert.equal(shown.scores.c, 1);
-      assert.equal(shown.animationWord, "FRESH THROW!");
-      assert.equal(player(state, "b").drinks, 0);
-      assert.equal(player(state, "c").score, 0);
-
-      state.timer = 0;
-      assert.equal(lobbyTick(game, state), false);
-      assert.equal(view(state, "b").animationWord, "SUDDEN DEATH!");
-      assert.equal(player(state, "b").drinks, 0);
-      assert.equal(player(state, "c").score, 0);
-    });
-  });
-
-  it("ignores a choice other than rock, paper, or scissors", () => {
-    const state = makeState(pair());
-    const game = new RockPaperScissors();
-    game.onInit(state);
-    withClock((advance) => {
-      game.onMessage(client("a"), { action: "pick", choice: "banana" }, state);
-      game.onMessage(client("b"), { action: "pick", choice: "rock" }, state);
-      advance(3200);
-      game.onTick(state);
-      advance(2001);
-      game.onTick(state);
-      assert.deepEqual(view(state, "a").picks, { b: true });
-      assert.equal(view(state, "a").reveal, false);
-      assert.equal(player(state, "a").score, 0);
-      assert.equal(player(state, "b").drinks, 0);
-
-      game.onMessage(client("a"), { action: "pick", choice: " ROCK " }, state);
-      advance(3200);
-      game.onTick(state);
-      advance(2001);
-      game.onTick(state);
-      assert.equal(word(state), "TIE! TRY AGAIN...");
-      assert.equal(player(state, "b").drinks, 0);
-    });
-  });
-
-  it("MIN-016 Battle Royale only scores the first two selected players", () => {
-    const state = makeState({
-      type: "BR",
-      players: [
-        { id: "a", name: "Ada" },
-        { id: "b", name: "Bea" },
-        { id: "c", name: "Cal", score: 11, drinks: 4 },
-      ],
-    });
-    const game = new RockPaperScissors();
-    game.onInit(state);
-    withClock((advance) => {
-      playRound(game, state, "paper", "rock", advance);
-      playRound(game, state, "paper", "rock", advance);
-      finish(game, state, {
-        scores: { a: score(3), b: score(0, 1), c: { score: 11, drinks: 4 } },
-        winners: ["a"],
-        losers: ["b"],
-        tiedIds: [],
-        result: {
-          type: "elimination",
-          title: "RPS Results",
-          leaderboard: [
-            { playerId: "a", playerName: "Ada", scoreLabel: "Winner! (2 Wins)", isWinner: true },
-            { playerId: "b", playerName: "Bea", scoreLabel: "Defeated (0 Wins)", isWinner: false },
-            { playerId: "c", playerName: "Cal", scoreLabel: "Tied (0 Wins)", isWinner: false },
-          ],
-        },
-      });
-    });
-  });
-
-  it("does nothing when fewer than two players are connected", () => {
-    const state = makeState({
-      type: "1v1",
-      players: [
-        { id: "a", name: "Ada", score: 8 },
-        { id: "b", name: "Bea", connected: false, score: 2, drinks: 1 },
-      ],
-    });
-    state.lastWinners.push("stale");
-    state.lastGameResult = "keep";
-    const game = new RockPaperScissors();
-    game.onInit(state);
-    finish(game, state, {
-      scores: { a: score(8), b: { score: 2, drinks: 1 } },
-      winners: ["stale"],
-      losers: [],
-      tiedIds: [],
-      preservesPriorResolution: true,
-    });
-    assert.equal(state.lastGameResult, "keep");
-  });
-});
-
 describe("Cyclone", () => {
   function stop(game: Cyclone, state: LobbyState, id: string, index: number): void {
     game.onMessage(client(id), { action: "stop", index }, state);
@@ -1513,7 +888,7 @@ describe("Cyclone", () => {
 
   it("closest light wins, and an equal distance is shared", () => {
     const ahead = makeState({
-      type: "1v1",
+      type: "BR",
       players: [
         { id: "a", name: "Ada" },
         { id: "b", name: "Bea" },
@@ -1557,7 +932,7 @@ describe("Cyclone", () => {
 
   it("everyone drinks when nobody stops", () => {
     const state = makeState({
-      type: "1v1",
+      type: "BR",
       players: [
         { id: "a", name: "Ada" },
         { id: "b", name: "Bea" },
@@ -1641,12 +1016,17 @@ describe("Cyclone", () => {
 
 describe("Balloon Inflate", () => {
   function pumps(game: BalloonInflate, state: LobbyState, id: string, times: number): void {
-    repeat(times, () => game.onMessage(client(id), { action: "pump" }, state));
+    withClock((advance) => {
+      repeat(times, () => {
+        game.onMessage(client(id), { action: "pump" }, state);
+        advance(80);
+      });
+    });
   }
 
   it("timeout: the biggest balloon wins and a tie is shared", () => {
     const ahead = makeState({
-      type: "1v1",
+      type: "BR",
       players: [
         { id: "a", name: "Ada" },
         { id: "b", name: "Bea" },
@@ -1690,7 +1070,7 @@ describe("Balloon Inflate", () => {
 
   it("nobody pumped: everyone drinks", () => {
     const state = makeState({
-      type: "1v1",
+      type: "BR",
       players: [
         { id: "a", name: "Ada" },
         { id: "b", name: "Bea" },
@@ -1734,7 +1114,7 @@ describe("Balloon Inflate", () => {
 
   it("turbo pumps 6 instead of 4 and still pays a flat +3", () => {
     const state = makeState({
-      type: "1v1",
+      type: "BR",
       players: [
         { id: "a", name: "Ada", effects: JSON.stringify({ turbo: true }) },
         { id: "b", name: "Bea" },
@@ -1789,18 +1169,45 @@ describe("Balloon Inflate", () => {
     });
     const poppedGame = new BalloonInflate();
     poppedGame.onInit(popped);
+    popped.timer = 20;
     pumps(poppedGame, popped, "c", 25);
+    assert.equal(popped.timer, 20, "one teammate popping must not end the 2v2 round");
+    assert.equal(JSON.parse(player(popped, "c").gameData).size, 100);
+    pumps(poppedGame, popped, "d", 25);
     finish(poppedGame, popped, {
       scores: { a: score(0, 1), b: score(0, 1), c: score(3), d: score(3) },
       winners: ["c", "d"],
       losers: ["a", "b"],
       tiedIds: [],
-      result: board("Balloon Sizes", [
-        { playerId: "c", playerName: "Cal", scoreValue: 100, scoreLabel: "POPPED", isWinner: true },
-        { playerId: "d", playerName: "Dee", scoreValue: 100, scoreLabel: "POPPED", isWinner: true },
-        { playerId: "a", playerName: "Ada", scoreValue: 0, scoreLabel: "0% Team Total (0% ind.)", isWinner: false },
-        { playerId: "b", playerName: "Bea", scoreValue: 0, scoreLabel: "0% Team Total (0% ind.)", isWinner: false },
-      ]),
+      result: {
+        type: "leaderboard",
+        mode: "2v2",
+        title: "Balloon Sizes",
+        teams: [
+          {
+            teamIndex: 1,
+            teamLabel: "TEAM 2",
+            members: [
+              { playerId: "c", playerName: "Cal", scoreValue: 100, scoreLabel: "POPPED" },
+              { playerId: "d", playerName: "Dee", scoreValue: 100, scoreLabel: "POPPED" },
+            ],
+            teamScore: 200,
+            teamScoreLabel: "POPPED",
+            isWinner: true,
+          },
+          {
+            teamIndex: 0,
+            teamLabel: "TEAM 1",
+            members: [
+              { playerId: "a", playerName: "Ada", scoreValue: 0, scoreLabel: "0%" },
+              { playerId: "b", playerName: "Bea", scoreValue: 0, scoreLabel: "0%" },
+            ],
+            teamScore: 0,
+            teamScoreLabel: "0%",
+            isWinner: false,
+          },
+        ],
+      },
     });
 
     const empty = makeState({
@@ -1853,7 +1260,7 @@ describe("Simon Says", () => {
 
   it("a sole survivor wins and a round-1 wipeout drinks everyone", () => {
     const sole = makeState({
-      type: "1v1",
+      type: "BR",
       players: [
         { id: "a", name: "Ada", gameScore: 4 },
         { id: "b", name: "Bea", gameScore: 3 },
@@ -1933,7 +1340,7 @@ describe("Simon Says", () => {
 describe("Scrabble", () => {
   it("high score wins, a tie is shared, and a blank board drinks", () => {
     const ahead = makeState({
-      type: "1v1",
+      type: "BR",
       players: [
         { id: "a", name: "Ada", gameScore: 8 },
         { id: "b", name: "Bea", gameScore: 3 },
@@ -1966,7 +1373,7 @@ describe("Scrabble", () => {
     });
 
     const blank = makeState({
-      type: "1v1",
+      type: "BR",
       players: [
         { id: "a", name: "Ada" },
         { id: "b", name: "Bea" },
@@ -1995,12 +1402,35 @@ describe("Scrabble", () => {
       winners: ["a", "b", "c", "d"],
       losers: [],
       tiedIds: ["a", "b", "c", "d"],
-      result: board("Scrabble Results", [
-        { playerId: "a", playerName: "Ada", scoreValue: 4, scoreLabel: "4 Points (Team: 5)", isWinner: true },
-        { playerId: "c", playerName: "Cal", scoreValue: 3, scoreLabel: "3 Points (Team: 5)", isWinner: true },
-        { playerId: "d", playerName: "Dee", scoreValue: 2, scoreLabel: "2 Points (Team: 5)", isWinner: true },
-        { playerId: "b", playerName: "Bea", scoreValue: 1, scoreLabel: "1 Points (Team: 5)", isWinner: true },
-      ]),
+      result: {
+        type: "leaderboard",
+        mode: "2v2",
+        title: "Scrabble Results",
+        teams: [
+          {
+            teamIndex: 0,
+            teamLabel: "TEAM 1",
+            members: [
+              { playerId: "a", playerName: "Ada", scoreValue: 4, scoreLabel: "4 pts" },
+              { playerId: "b", playerName: "Bea", scoreValue: 1, scoreLabel: "1 pts" },
+            ],
+            teamScore: 5,
+            teamScoreLabel: "5 Team Points",
+            isWinner: true,
+          },
+          {
+            teamIndex: 1,
+            teamLabel: "TEAM 2",
+            members: [
+              { playerId: "c", playerName: "Cal", scoreValue: 3, scoreLabel: "3 pts" },
+              { playerId: "d", playerName: "Dee", scoreValue: 2, scoreLabel: "2 pts" },
+            ],
+            teamScore: 5,
+            teamScoreLabel: "5 Team Points",
+            isWinner: true,
+          },
+        ],
+      },
     });
 
     const blank = makeState({
@@ -2022,7 +1452,7 @@ describe("Scrabble", () => {
 
   it("turbo rounds word length × 1.5 into gameScore", () => {
     const state = makeState({
-      type: "1v1",
+      type: "BR",
       players: [
         { id: "a", name: "Ada", effects: JSON.stringify({ turbo: true }) },
         { id: "b", name: "Bea" },
@@ -2086,7 +1516,7 @@ describe("Screen Painting", () => {
 
   it("a unique coverage leader wins even if they are not first", () => {
     const state = makeState({
-      type: "1v1",
+      type: "BR",
       players: [
         { id: "a", name: "Ada", gameScore: 20 },
         { id: "b", name: "Bea", gameScore: 80 },
@@ -2126,7 +1556,26 @@ describe("Screen Painting", () => {
       ],
     });
     const game = new ScreenPainting();
-    game.onMessage(client("b"), { action: "finished" }, state);
+    withClock((advance) => {
+      game.onInit(state);
+      const paint = (id: string, coverage: number) => {
+        game.onMessage(client(id), { action: "progress", coverage }, state);
+      };
+      advance(200);
+      paint("a", 30);
+      paint("b", 30);
+      paint("c", 10);
+      advance(200);
+      paint("a", 60);
+      paint("b", 60);
+      advance(200);
+      paint("a", 90);
+      paint("b", 90);
+      advance(200);
+      paint("b", 100);
+      advance(300);
+      game.onMessage(client("b"), { action: "finished" }, state);
+    });
     finish(game, state, {
       scores: { a: score(0, 1), b: score(3), c: score(0, 1) },
       winners: ["b"],
@@ -2160,7 +1609,7 @@ describe("Perfection", () => {
     });
 
     const ahead = makeState({
-      type: "1v1",
+      type: "BR",
       players: [
         { id: "a", name: "Ada", gameScore: 4 },
         { id: "b", name: "Bea", gameScore: 9 },
@@ -2176,7 +1625,7 @@ describe("Perfection", () => {
 
   it("everyone drinks when nobody placed a shape", () => {
     const state = makeState({
-      type: "1v1",
+      type: "BR",
       players: [
         { id: "a", name: "Ada" },
         { id: "b", name: "Bea" },
@@ -2192,7 +1641,7 @@ describe("Perfection", () => {
 
   it("the player who places all 16 shapes wins", () => {
     const state = makeState({
-      type: "1v1",
+      type: "BR",
       players: [
         { id: "a", name: "Ada" },
         { id: "b", name: "Bea" },
@@ -2200,8 +1649,16 @@ describe("Perfection", () => {
     });
     const game = new Perfection();
     game.onInit(state);
-    repeat(3, () => game.onMessage(client("b"), { action: "place" }, state));
-    repeat(16, () => game.onMessage(client("a"), { action: "place" }, state));
+    withClock((advance) => {
+      repeat(3, () => {
+        game.onMessage(client("b"), { action: "place" }, state);
+        advance(120);
+      });
+      repeat(16, () => {
+        game.onMessage(client("a"), { action: "place" }, state);
+        advance(120);
+      });
+    });
     finish(game, state, {
       scores: { a: score(3), b: score(0, 1) },
       winners: ["a"],
@@ -2215,7 +1672,7 @@ describe("Perfection", () => {
 describe("Double Points", () => {
   it("adds +6 for a winning holder and no points for a losing holder", () => {
     const state = makeState({
-      type: "1v1",
+      type: "BR",
       players: [
         { id: "a", name: "Ada", gameScore: 5, effects: JSON.stringify({ doublePoints: true }) },
         { id: "b", name: "Bea", gameScore: 1, effects: JSON.stringify({ doublePoints: true }) },
@@ -2240,7 +1697,7 @@ describe("Double Points", () => {
 
   it("doubles only the tied winner who holds the card", () => {
     const state = makeState({
-      type: "1v1",
+      type: "BR",
       players: [
         { id: "a", name: "Ada", gameScore: 4, effects: JSON.stringify({ turbo: true, doublePoints: true }) },
         { id: "b", name: "Bea", gameScore: 4 },
@@ -2256,7 +1713,7 @@ describe("Double Points", () => {
 
   it("keeps turbo on the mini-game score while Double Points only affects the lobby score", () => {
     const state = makeState({
-      type: "1v1",
+      type: "BR",
       players: [
         { id: "a", name: "Ada", effects: JSON.stringify({ turbo: true, doublePoints: true }) },
         { id: "b", name: "Bea" },
@@ -2278,7 +1735,7 @@ describe("Double Points", () => {
 
   it("ignores corrupt activeEffects", () => {
     const state = makeState({
-      type: "1v1",
+      type: "BR",
       players: [
         { id: "a", name: "Ada", gameScore: 5, effects: "{" },
         { id: "b", name: "Bea", gameScore: 1 },
@@ -2294,7 +1751,7 @@ describe("Double Points", () => {
 describe("No-action rule", () => {
   it("drops a reported win when every action score is 0", () => {
     const state = makeState({
-      type: "1v1",
+      type: "BR",
       players: [
         { id: "a", name: "Ada", score: 5 },
         { id: "b", name: "Bea", score: 5 },
@@ -2335,7 +1792,7 @@ describe("No-action rule", () => {
 
   it("leaves a non-zero tie as a shared win", () => {
     const state = makeState({
-      type: "1v1",
+      type: "BR",
       players: [
         { id: "a", name: "Ada" },
         { id: "b", name: "Bea" },
@@ -2360,7 +1817,7 @@ describe("No-action rule", () => {
 
   it("leaves a result alone when the game omits action scores", () => {
     const state = makeState({
-      type: "1v1",
+      type: "BR",
       players: [
         { id: "a", name: "Ada" },
         { id: "b", name: "Bea" },
@@ -2382,7 +1839,7 @@ describe("No-action rule", () => {
 
   it("leaves a result alone when a contestant is missing from the score report", () => {
     const state = makeState({
-      type: "1v1",
+      type: "BR",
       players: [
         { id: "a", name: "Ada" },
         { id: "b", name: "Bea" },
@@ -2408,7 +1865,7 @@ describe("LobbyRoom", () => {
     const room = new LobbyRoom();
     room.onCreate({});
     const state = makeState({
-      type: "1v1",
+      type: "BR",
       players: [
         { id: "a", name: "Ada" },
         { id: "b", name: "Bea" },
@@ -2416,7 +1873,7 @@ describe("LobbyRoom", () => {
     });
     room.setState(state);
     state.phase = "playing";
-    const game = new RockPaperScissors();
+    const game = new TappingRace();
     game.onInit(state);
     room.activeGame = game;
 
@@ -2427,10 +1884,10 @@ describe("LobbyRoom", () => {
     assert.doesNotThrow(() => {
       emit(null);
       emit(undefined);
-      emit("pick");
+      emit("tap");
     });
-    emit({ action: "pick", choice: "rock" });
-    assert.deepEqual(JSON.parse(player(state, "a").gameData).picks, { a: true });
+    emit({ action: "tap" });
+    assert.equal(player(state, "a").gameScore, 1);
   });
 
   it("applies +3 per winner and one drink per loser from the game result", () => {

@@ -506,7 +506,7 @@ describe("round drop and turbo refund", () => {
     award(room, "ada", "RESPIN");
     player.activeEffects = JSON.stringify({ turbo: true, doublePoints: true });
 
-    room.forceWheelPhase("1v1", "Hot Potato", ["ada", "bea"]);
+    room.forceWheelPhase("BR", "Hot Potato", ["ada", "bea"]);
 
     assert.deepEqual(hand(player), ["SHIELD", "RESPIN", "TURBO"]);
     assert.equal(player.pendingDiscard, true);
@@ -533,7 +533,7 @@ describe("round drop and turbo refund", () => {
     award(room, "ada", "SHIELD");
     player.activeEffects = JSON.stringify({ turbo: true });
 
-    room.forceWheelPhase("1v1", "Tapping Race", ["ada", "bea"]);
+    room.forceWheelPhase("BR", "Tapping Race", ["ada", "bea"]);
 
     assert.deepEqual(hand(player), ["SHIELD"]);
     assert.equal(JSON.parse(player.activeEffects).turbo, true);

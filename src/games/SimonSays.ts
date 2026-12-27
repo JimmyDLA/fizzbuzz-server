@@ -1,6 +1,17 @@
 import { Client } from "@colyseus/core";
 import { GameResult, IMiniGame } from "./IMiniGame";
 import { LobbyState } from "../rooms/schema/LobbyState";
+import { scaleTestDelay } from "../online/onlineTiming";
+import { isFiniteInt } from "../security/numbers";
+import { TapRateLimiter } from "../security/tapRate";
+import {
+  connectedSelectedIds,
+  decideHigherTeamScore,
+  is2v2Round,
+  memberScoresOf,
+  write2v2Result,
+  writeRoundOutcome,
+} from "./team2v2";
 
 /**
  * GO stays up after playback and before the input countdown.
@@ -42,13 +53,13 @@ export function simonSaysInputSeconds(sequenceLength: number): number {
 }
 
 function armTimeout(callback: () => void, ms: number): ReturnType<typeof setTimeout> {
-  const handle = setTimeout(callback, ms);
+  const handle = setTimeout(callback, scaleTestDelay(ms));
   detach(handle);
   return handle;
 }
 
 function armInterval(callback: () => void, ms: number): ReturnType<typeof setInterval> {
-  const handle = setInterval(callback, ms);
+  const handle = setInterval(callback, scaleTestDelay(ms));
   detach(handle);
   return handle;
 }
@@ -85,6 +96,9 @@ export class SimonSays implements IMiniGame {
   private displayedTimer = CLOCK_HOLD_SECONDS;
   /** Last JSON written to selected players. A rejoin copies this. */
   private latestJson = "";
+  /** Full round state, including the sequence. Never written to clients during input. */
+  private liveData: any = null;
+  private tapRate = new TapRateLimiter();
 
   onInit(state: LobbyState): void {
     this.stopped = false;
@@ -92,6 +106,8 @@ export class SimonSays implements IMiniGame {
     this.runId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
     runIds.set(state, this.runId);
     this.stopTimers();
+    this.tapRate.reset();
+    this.liveData = null;
 
     const activePlayers = state.selectedPlayers.toArray();
     const sequence = [Math.floor(Math.random() * 4)];
@@ -116,13 +132,14 @@ export class SimonSays implements IMiniGame {
   }
 
   onMessage(client: Client, message: any, state: LobbyState): void {
+    if (!message || typeof message !== "object") return;
     if (message.action === "tap") {
       const id = client.sessionId;
-      const firstPlayer = state.players.get(state.selectedPlayers[0]);
-      if (!firstPlayer) return;
+      if (!isFiniteInt(message.color)) return;
+      if (!this.tapRate.allow(id)) return;
 
-      let gameData: any;
-      try { gameData = JSON.parse(firstPlayer.gameData); } catch (e) { return; }
+      const gameData = this.read(state);
+      if (!gameData) return;
 
       if (gameData.isGameOver) return;
       if (gameData.phase !== "go" && gameData.phase !== "input") return;
@@ -232,15 +249,10 @@ export class SimonSays implements IMiniGame {
   }
 
   onPlayerDisconnect(sessionId: string, state: LobbyState): void {
+    this.tapRate.forget(sessionId);
     if (state.selectedPlayers.length === 0) return;
-    const firstPlayer = state.players.get(state.selectedPlayers[0]);
-    if (!firstPlayer) return;
-    let gameData: any;
-    try {
-      gameData = JSON.parse(firstPlayer.gameData);
-    } catch (e) {
-      return;
-    }
+    const gameData = this.read(state);
+    if (!gameData) return;
     gameData.activePlayers = (gameData.activePlayers || []).filter((pId: string) => pId !== sessionId);
     gameData.failedPlayers = (gameData.failedPlayers || []).filter((pId: string) => pId !== sessionId);
     if (gameData.progress) delete gameData.progress[sessionId];
@@ -270,61 +282,79 @@ export class SimonSays implements IMiniGame {
     this.stopped = true;
     this.stopTimers();
 
-    const firstPlayerId = state.selectedPlayers[0];
-    const firstPlayer = state.players.get(firstPlayerId);
-    let gameData: any = {};
-    if (firstPlayer) {
-      try { gameData = JSON.parse(firstPlayer.gameData); } catch (e) {}
-    }
-
-    const ids = state.selectedPlayers
-      .toArray()
-      .filter(id => state.players.has(id) && state.players.get(id)?.isConnected);
-    let winners: string[] = gameData.winners || [];
-
-    // Room timer expired before winners were set. Players still in who have
-    // survived a round share the win. Round 0 (nobody has survived a round)
-    // drinks everyone. Simon Says does not report actionScores: elimination
-    // and outlasting decide the result, including when every gameScore is 0.
-    if (winners.length === 0 && gameData.activePlayers && gameData.activePlayers.length > 0) {
-      const active: string[] = gameData.activePlayers;
-      const survivedARound = active.some((id: string) => (state.players.get(id)?.gameScore || 0) > 0);
-      if (survivedARound) winners = [...active];
-    }
-
-    const tiedIds = winners.length > 1 ? [...winners] : [];
-
-    state.lastWinners.clear();
-    state.lastLosers.clear();
-
-    winners.forEach(id => {
-      state.lastWinners.push(id);
-    });
-
-    ids.forEach(id => {
-      if (!winners.includes(id)) {
-        state.lastLosers.push(id);
+    let gameData: any = this.read(state) ?? {};
+    if (!gameData.winners && !gameData.activePlayers) {
+      const firstPlayerId = state.selectedPlayers[0];
+      const firstPlayer = state.players.get(firstPlayerId);
+      if (firstPlayer) {
+        try { gameData = JSON.parse(firstPlayer.gameData); } catch (e) {}
       }
-    });
+    }
 
-    const leaderboard = ids.map(id => {
-      const p = state.players.get(id);
-      const isWinner = winners.includes(id);
-      const rounds = p?.gameScore || 0;
-      return {
-        playerId: id,
-        playerName: p?.name || "Unknown",
-        scoreValue: rounds,
-        scoreLabel: `Survived ${rounds} Rounds`,
-        isWinner
-      };
-    }).sort((a, b) => b.scoreValue - a.scoreValue);
+    const ids = connectedSelectedIds(state);
+    const is2v2 = is2v2Round(state, ids);
+    const scoreOf = (id: string) => state.players.get(id)?.gameScore || 0;
 
-    state.lastGameResult = JSON.stringify({
-      type: "leaderboard",
-      title: "Simon Says Results",
-      leaderboard
-    });
+    let winners: string[] = [];
+    let tiedIds: string[] = [];
+
+    if (is2v2) {
+      const t1Score = scoreOf(ids[0]) + scoreOf(ids[1]);
+      const t2Score = scoreOf(ids[2]) + scoreOf(ids[3]);
+      const decided = decideHigherTeamScore(ids, t1Score, t2Score);
+      winners = decided.winners;
+      tiedIds = decided.tiedIds;
+      writeRoundOutcome(state, ids, winners);
+      write2v2Result(state, {
+        type: "leaderboard",
+        title: "Simon Says Results",
+        state,
+        ids,
+        team1Score: t1Score,
+        team2Score: t2Score,
+        team1ScoreLabel: `Survived ${t1Score} Rounds`,
+        team2ScoreLabel: `Survived ${t2Score} Rounds`,
+        winners,
+        memberScores: memberScoresOf(ids, (id) => {
+          const scoreValue = scoreOf(id);
+          return { scoreValue, scoreLabel: `${scoreValue} Rounds` };
+        }),
+      });
+    } else {
+      winners = gameData.winners || [];
+
+      // Room timer expired before winners were set. Players still in who have
+      // survived a round share the win. Round 0 (nobody has survived a round)
+      // drinks everyone. Simon Says does not report actionScores: elimination
+      // and outlasting decide the result, including when every gameScore is 0.
+      if (winners.length === 0 && gameData.activePlayers && gameData.activePlayers.length > 0) {
+        const active: string[] = gameData.activePlayers;
+        const survivedARound = active.some((id: string) => (state.players.get(id)?.gameScore || 0) > 0);
+        if (survivedARound) winners = [...active];
+      }
+
+      tiedIds = winners.length > 1 ? [...winners] : [];
+      writeRoundOutcome(state, ids, winners);
+
+      const leaderboard = ids.map(id => {
+        const p = state.players.get(id);
+        const isWinner = winners.includes(id);
+        const rounds = p?.gameScore || 0;
+        return {
+          playerId: id,
+          playerName: p?.name || "Unknown",
+          scoreValue: rounds,
+          scoreLabel: `Survived ${rounds} Rounds`,
+          isWinner
+        };
+      }).sort((a, b) => b.scoreValue - a.scoreValue);
+
+      state.lastGameResult = JSON.stringify({
+        type: "leaderboard",
+        title: "Simon Says Results",
+        leaderboard
+      });
+    }
 
     return {
       winners: state.lastWinners.toArray(),
@@ -502,6 +532,7 @@ export class SimonSays implements IMiniGame {
   }
 
   private read(state: LobbyState): any | null {
+    if (this.liveData && runIds.get(state) === this.runId) return this.liveData;
     const id = state.selectedPlayers[0];
     if (!id) return null;
     const holder = state.players.get(id);
@@ -514,11 +545,28 @@ export class SimonSays implements IMiniGame {
   }
 
   private syncGameData(state: LobbyState, gameData: any) {
-    const dataStr = JSON.stringify(gameData);
+    this.liveData = gameData;
+    const publicData = publicSimonSaysState(gameData);
+    const dataStr = JSON.stringify(publicData);
     this.latestJson = dataStr;
     state.selectedPlayers.forEach(id => {
       const p = state.players.get(id);
       if (p) p.gameData = dataStr;
     });
   }
+}
+
+/**
+ * The client needs the colors while they play back. During input the player
+ * is answering from memory, so the sequence stays on the server.
+ * `@view()` cannot hide fields inside the synced `gameData` JSON string.
+ */
+export function publicSimonSaysState(gameData: any): any {
+  const sequence = Array.isArray(gameData?.sequence) ? gameData.sequence : [];
+  const revealSequence = gameData?.phase === "watch" || gameData?.phase === "go" || gameData?.isGameOver === true;
+  return {
+    ...gameData,
+    sequence: revealSequence ? sequence : undefined,
+    sequenceLength: sequence.length,
+  };
 }

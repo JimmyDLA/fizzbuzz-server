@@ -1,9 +1,19 @@
 import { Client } from "@colyseus/core";
 import { emptyGameResult, GameResult, IMiniGame } from "./IMiniGame";
 import { LobbyState } from "../rooms/schema/LobbyState";
+import { TapRateLimiter } from "../security/tapRate";
+import {
+  connectedSelectedIds,
+  is2v2Round,
+  memberScoresOf,
+  write2v2Result,
+} from "./team2v2";
 
 export class LumberCut implements IMiniGame {
+  private tapRate = new TapRateLimiter();
+
   onInit(state: LobbyState): void {
+    this.tapRate.reset();
     const players = state.selectedPlayers.toArray();
     const type = state.currentGameType;
 
@@ -12,7 +22,7 @@ export class LumberCut implements IMiniGame {
       teams.push({ id: "Team 1", members: [players[0], players[1]], pairs: 0, next: 'left' });
       teams.push({ id: "Team 2", members: [players[2], players[3]], pairs: 0, next: 'left' });
     } else {
-      // 1v1 or BR assigns everyone their own isolated solo 'team' container
+      // BR assigns everyone their own isolated solo 'team' container
       players.forEach((p, i) => {
         const playerEntity = state.players.get(p);
         teams.push({ id: playerEntity ? playerEntity.name : `Solo ${i+1}`, members: [p], pairs: 0, next: 'left' });
@@ -36,9 +46,11 @@ export class LumberCut implements IMiniGame {
   }
 
   onMessage(client: Client, message: any, state: LobbyState): void {
+    if (!message || typeof message !== "object") return;
     if (message.action === "pull") {
       const p = state.players.get(client.sessionId);
       if (!p || !state.selectedPlayers.includes(client.sessionId)) return;
+      if (!this.tapRate.allow(client.sessionId)) return;
 
       const currentDataString = state.players.get(state.selectedPlayers[0])?.gameData || "{}";
       const gameData = JSON.parse(currentDataString);
@@ -86,6 +98,7 @@ export class LumberCut implements IMiniGame {
   onTick(state: LobbyState): void {}
 
   onPlayerDisconnect(sessionId: string, state: LobbyState): void {
+    this.tapRate.forget(sessionId);
     if (state.selectedPlayers.length === 0) return;
     const firstPlayer = state.players.get(state.selectedPlayers[0]);
     if (!firstPlayer) return;
@@ -101,15 +114,13 @@ export class LumberCut implements IMiniGame {
   }
 
   onEnd(state: LobbyState): GameResult {
-    const connectedSelectedIds = state.selectedPlayers
-      .toArray()
-      .filter(id => state.players.has(id) && state.players.get(id)?.isConnected);
+    const ids = connectedSelectedIds(state);
 
-    if (connectedSelectedIds.length === 0) return emptyGameResult();
+    if (ids.length === 0) return emptyGameResult();
 
     let gameData: any = {};
     try {
-      gameData = JSON.parse(state.players.get(connectedSelectedIds[0])?.gameData || "{}");
+      gameData = JSON.parse(state.players.get(ids[0])?.gameData || "{}");
     } catch(e) {}
     let winners: string[] = gameData.winners || [];
     let tiedIds: string[] = [];
@@ -138,7 +149,7 @@ export class LumberCut implements IMiniGame {
     state.lastWinners.clear();
     state.lastLosers.clear();
 
-    connectedSelectedIds.forEach(id => {
+    ids.forEach(id => {
       const p = state.players.get(id);
       if (p) {
         if (winners.includes(id)) {
@@ -150,31 +161,54 @@ export class LumberCut implements IMiniGame {
     });
 
     const target = gameData.targetPairs || 20;
-
-    const leaderboard = connectedSelectedIds.map(id => {
-      const p = state.players.get(id);
+    const pairsOf = (id: string) => {
       const team = gameData.teams?.find((t: any) => t.members.includes(id));
-      const pairs = team ? team.pairs : 0;
-      const percent = Math.min(100, Math.round((pairs / target) * 100));
-      const scoreLabel = `${percent}% Cut`;
-      
-      return {
-        playerId: id,
-        playerName: p?.name || "Unknown",
-        scoreValue: percent,
-        scoreLabel,
-        isWinner: state.lastWinners.includes(id)
-      };
-    }).sort((a, b) => b.scoreValue - a.scoreValue);
+      return team && typeof team.pairs === "number" ? team.pairs : 0;
+    };
+    const percentOf = (id: string) => {
+      return Math.min(100, Math.round((pairsOf(id) / target) * 100));
+    };
 
-    state.lastGameResult = JSON.stringify({
-      type: "leaderboard",
-      title: "Lumber Cut Results",
-      leaderboard
-    });
+    if (is2v2Round(state, ids)) {
+      const t1Score = percentOf(ids[0]);
+      const t2Score = percentOf(ids[2]);
+      write2v2Result(state, {
+        type: "leaderboard",
+        title: "Lumber Cut Results",
+        state,
+        ids,
+        team1Score: t1Score,
+        team2Score: t2Score,
+        team1ScoreLabel: `${t1Score}% Cut`,
+        team2ScoreLabel: `${t2Score}% Cut`,
+        winners: state.lastWinners.toArray(),
+        memberScores: memberScoresOf(ids, (id) => {
+          const scoreValue = pairsOf(id);
+          return { scoreValue, scoreLabel: `${scoreValue} Logs` };
+        }),
+      });
+    } else {
+      const leaderboard = ids.map(id => {
+        const p = state.players.get(id);
+        const percent = percentOf(id);
+        return {
+          playerId: id,
+          playerName: p?.name || "Unknown",
+          scoreValue: percent,
+          scoreLabel: `${percent}% Cut`,
+          isWinner: state.lastWinners.includes(id)
+        };
+      }).sort((a, b) => b.scoreValue - a.scoreValue);
+
+      state.lastGameResult = JSON.stringify({
+        type: "leaderboard",
+        title: "Lumber Cut Results",
+        leaderboard
+      });
+    }
 
     const actionScores: Record<string, number> = {};
-    connectedSelectedIds.forEach(id => {
+    ids.forEach(id => {
       const team = (gameData.teams || []).find((t: any) => t.members.includes(id));
       actionScores[id] = team && typeof team.pairs === "number" ? team.pairs : 0;
     });

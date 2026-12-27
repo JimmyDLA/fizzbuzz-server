@@ -1,26 +1,31 @@
 import { Server } from "@colyseus/core";
 import { WebSocketTransport } from "@colyseus/ws-transport";
 import { createServer } from "http";
-import express from "express";
-import cors from "cors";
-import { LobbyRoom } from "./rooms/LobbyRoom";
-import { PracticeRoom } from "./rooms/PracticeRoom";
+import { registerGameRooms } from "./rooms/registerRooms";
 import { installLobbyFullRoomError } from "./rooms/lobbyErrors";
+import { createHttpApp } from "./httpApp";
+import { loadEnv } from "./loadEnv";
+import { applyRuntimeEnv } from "./runtimeEnv";
+import { createOnlinePresenceCache } from "./online/onlinePresence";
+import { listLocalRooms, queryLiveRoomStats } from "./roomStats";
+import { createShutdownController, registerShutdownSignals } from "./shutdown";
 
-// Default to development and enable dev tools for local server runs
-if (!process.env.NODE_ENV) {
-  process.env.NODE_ENV = "development";
-}
-if (process.env.NODE_ENV === "development" && process.env.ALLOW_DEV_TOOLS === undefined) {
-  process.env.ALLOW_DEV_TOOLS = "1";
-}
+// Load `.env` before any other process.env read. Existing variables win, and a
+// missing file is ignored. Tests never import this entrypoint, so npm test does
+// not pick up a local `.env`.
+loadEnv();
+
+const runtime = applyRuntimeEnv(process.env);
 
 installLobbyFullRoomError();
 
-const app = express();
-app.use(cors());
-app.use(express.json());
-
+const shutdown = createShutdownController();
+const onlinePresence = createOnlinePresenceCache();
+const app = createHttpApp({
+  getRoomStats: queryLiveRoomStats,
+  getOnlinePresence: () => onlinePresence.get(),
+  isShuttingDown: () => shutdown.isShuttingDown(),
+});
 const server = createServer(app);
 
 const gameServer = new Server({
@@ -28,13 +33,21 @@ const gameServer = new Server({
     server,
     pingInterval: 5000, // 5 seconds
     pingMaxRetries: 18, // 5s * 18 = 90 seconds before dropping unresponsive client
-  })
+  }),
+  // Own SIGTERM/SIGINT so players get a warning and a grace window first.
+  gracefullyShutdown: false,
 });
 
-gameServer.define("lobby", LobbyRoom);
-gameServer.define("practice_room", PracticeRoom);
+registerGameRooms(gameServer);
 
-const port = Number(process.env.PORT) || 2567;
-gameServer.listen(port).then(() => {
-  console.log(`[GameServer] Listening on Port: ${port}`);
+gameServer.listen(runtime.port).then(() => {
+  console.log(`[GameServer] Listening on Port: ${runtime.port}`);
+});
+
+registerShutdownSignals({
+  controller: shutdown,
+  graceMs: runtime.shutdownGraceMs,
+  listRooms: listLocalRooms,
+  shutdown: () => gameServer.gracefullyShutdown(false),
+  exit: (code) => process.exit(code),
 });
