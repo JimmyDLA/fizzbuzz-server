@@ -155,6 +155,14 @@ export class LobbyRoom extends Room {
   private claimedRoomCode: string | null = null;
   /** Per-connection token bucket. Created in onCreate before handlers register. */
   private messageRateLimiter = new ConnectionMessageRateLimiter();
+  /**
+   * Mini-games that have actually started this match. A wheel spin, Respin, or
+   * Wild Card does not add here; the category is recorded when countdown or
+   * play begins so a skipped game stays in the pool.
+   */
+  private playedCategories = new Set<string>();
+  /** Last mini-game that started this match. Used so a refill cannot repeat it immediately. */
+  private lastPlayedCategory: string | null = null;
 
   /** Test hook so a suite can install a tighter bucket without touching process env. */
   replaceMessageRateLimiterForTests(limiter: ConnectionMessageRateLimiter): void {
@@ -954,6 +962,7 @@ export class LobbyRoom extends Room {
       this.lobbyStartPatch = false;
     }
     this.clearReadyFlags();
+    this.resetPlayedCategories();
     // setInterval does not fire early, but the current one may already be due.
     // Restarting it keeps the ready clear off the phase-change packet.
     const patchRate = this.patchRate;
@@ -1760,6 +1769,7 @@ export class LobbyRoom extends Room {
     this.disconnectedPlayersCache.clear();
     this.cardAcquiredAt.clear();
     this.nextAcquiredAt = 1;
+    this.resetPlayedCategories();
 
     this.state.currentGameType = "";
     this.state.currentCategory = "";
@@ -1867,6 +1877,52 @@ export class LobbyRoom extends Room {
     }
   }
 
+  private resetPlayedCategories(): void {
+    this.playedCategories.clear();
+    this.lastPlayedCategory = null;
+  }
+
+  /**
+   * Record the category that is about to be played. Called from countdown and
+   * play so a Respin or Wild Card skip does not burn the unused spin.
+   */
+  private markCurrentCategoryPlayed(): void {
+    const category = this.state.currentCategory;
+    if (!category) return;
+    this.playedCategories.add(category);
+    this.lastPlayedCategory = category;
+  }
+
+  /**
+   * Unplayed mini-games for this spin. After every category has been played,
+   * the pool refills except for `lastPlayedCategory` so round 12 cannot repeat
+   * on round 13. A Respin drops the just-spun category when another option remains.
+   * Respin calls this while `phase` is still `wheel` and `currentCategory` is set.
+   */
+  private pickWheelCategory(): string {
+    const pendingCategory = this.state.currentCategory;
+    const isRespin = pendingCategory !== "" && this.state.phase === "wheel";
+
+    let remaining = CATEGORIES.filter((category) => !this.playedCategories.has(category));
+    if (remaining.length === 0) {
+      this.playedCategories.clear();
+      remaining = CATEGORIES.filter((category) => category !== this.lastPlayedCategory);
+      if (remaining.length === 0) remaining = [...CATEGORIES];
+    } else if (this.lastPlayedCategory && !this.playedCategories.has(this.lastPlayedCategory)) {
+      // Refill clears the set before the new round starts. Keep the previous
+      // round out of a Respin until that new category is marked played.
+      const withoutLast = remaining.filter((category) => category !== this.lastPlayedCategory);
+      if (withoutLast.length > 0) remaining = withoutLast;
+    }
+
+    if (isRespin) {
+      const withoutSpun = remaining.filter((category) => category !== pendingCategory);
+      if (withoutSpun.length > 0) remaining = withoutSpun;
+    }
+
+    return remaining[Math.floor(Math.random() * remaining.length)];
+  }
+
   startWheelPhase(): boolean {
     if (this.matchOver) return false;
     const contestantIds = connectedPlayerIds(this.state.players);
@@ -1881,7 +1937,7 @@ export class LobbyRoom extends Room {
     if (!betting && contestantIds.length === 4) {
       drawnType = GAME_TYPES[Math.floor(Math.random() * GAME_TYPES.length)];
     }
-    const category = CATEGORIES[Math.floor(Math.random() * CATEGORIES.length)];
+    const category = this.pickWheelCategory();
     const gameType = this.resolveGameType(drawnType, category, contestantIds.length, betting);
 
     // Chart readiness must not carry into the post-wheel Ready to Play step.
@@ -2031,6 +2087,7 @@ export class LobbyRoom extends Room {
   }
 
   startCountdownPhase() {
+    this.markCurrentCategoryPlayed();
     this.isCardLocked = false;
     this.state.phase = "countdown";
     this.state.timer = countdownPhaseSeconds();
@@ -2047,6 +2104,7 @@ export class LobbyRoom extends Room {
   }
 
   startPlayingPhase() {
+    this.markCurrentCategoryPlayed();
     this.state.phase = "playing";
     this.state.timer = defaultPlayingTimerSeconds();
 
